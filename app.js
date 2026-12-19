@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.5.1';
+  var VER = '1.5.2';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -177,7 +177,8 @@
     }
     var list = S.foods.concat(nevoFoods.length ? [] : (window.BORDJE_FOODS || [])).filter(function (f) { return score(norm(f.name + ' ' + (f.brand || '')), words) > 0; });
     var mine = list.length;
-    [nevoFoods, usdaFoods].forEach(function (src, si) {
+    (S.goals.src === 'usda' ? [usdaFoods, nevoFoods] : [nevoFoods, usdaFoods]).forEach(function (src) {
+      var si = src === usdaFoods ? 1 : 0;
       if (!src.length) return;
       var hits = [];
       for (var k = 0; k < src.length; k++) { var sc = score(src[k].n, words, si ? alts : null); if (sc) hits.push([sc, src[k]]); }
@@ -420,6 +421,7 @@
       '<div class="card"><h2>Mijn doel</h2><div class="muted">' + fmt(t.kcal) + ' kcal · ' + fmt(t.prot) + ' g eiwit' + (S.profile ? ' · ' + esc(S.profile.goalName) : '') + '</div>' +
       '<div class="row" style="margin-top:10px"><button class="btn grow" data-a="calc">Doel berekenen</button><button class="btn alt grow" data-a="targets">Doelen aanpassen</button></div></div>' +
       '<div class="card"><h2>Training telt mee</h2><div class="muted">Hoeveel van je verbrande calorieën mag je extra eten? Schattingen zijn vaak te hoog, dus de helft is een veilige keuze bij afvallen.</div><div class="chips">' + [[0, 'Niet'], [0.5, 'Voor de helft'], [1, 'Volledig']].map(function (o) { return '<button class="chip' + (S.goals.burn === o[0] ? ' on' : '') + '" data-a="burn" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
+      '<div class="card"><h2>Voorkeursbron voor zoeken</h2><div class="muted">NEVO is Nederlands (RIVM). USDA is Amerikaans en wordt ook door Cronometer gebruikt. Waarden kunnen verschillen: aalbessen zijn 36 kcal in NEVO en 56 in USDA. Je ziet beide in de resultaten, de voorkeursbron staat bovenaan.</div><div class="chips">' + [['nevo', 'NEVO eerst'], ['usda', 'USDA eerst']].map(function (o) { return '<button class="chip' + ((S.goals.src || 'nevo') === o[0] ? ' on' : '') + '" data-a="src" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="card"><h2>Vasten</h2>' + fastHtml() + '</div>' +
       '<div class="card"><h2>Meting invoeren</h2><button class="btn alt full" data-a="measure">Gewicht of tailleomtrek</button></div>' +
       '<div class="card"><h2>Back-up</h2><div class="muted">Alles staat alleen op dit toestel, ook je cyclus. Maak regelmatig een back-up (bewaar het bestand in iCloud Drive). Als je de app van het beginscherm haalt, is alles weg.</div>' +
@@ -748,6 +750,7 @@
         var obj = trCtx || { id: uid() }; obj.type = $('tt').value; obj.min = tmin; obj.kcal = tk; obj.note = $('tn').value.trim();
         if (!trCtx) D.tr.push(obj); save(); closeSheet(); break;
       case 'trdel': D = getDay(day, true); D.tr = (D.tr || []).filter(function (x) { return x !== trCtx; }); save(); closeSheet(); break;
+      case 'src': S.goals.src = b.dataset.v; save(); renderMore(); break;
       case 'burn': S.goals.burn = +b.dataset.v; save(); renderMore(); break;
       case 'steps': stepsSheet(); break;
       case 'stepsave': D = getDay(day, true); D.steps = num($('sv').value); S.goals.steps = num($('sg').value) || 8000; save(); closeSheet(); break;
