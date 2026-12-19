@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.4.0';
+  var VER = '1.5.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -44,6 +44,7 @@
     d.fast = d.fast || null;
     d.recent = d.recent || [];
     d.goals = d.goals || { steps: 8000, sleep: 8 };
+    if (d.goals.burn == null) d.goals.burn = 0.5; /* aandeel verbrande kcal dat extra eetruimte geeft */
     d.cycle = d.cycle || { periods: [] }; /* {start,end} */
     d.profile = d.profile || null;
     return d;
@@ -245,6 +246,35 @@
     openSheet(h);
   }
 
+
+  /* ---------- training ---------- */
+  var TRAIN = [['Wandelen', 3.5], ['Hardlopen', 9.8], ['Fietsen', 7.5], ['Zwemmen', 6], ['Krachttraining', 5], ['HIIT / circuit', 8], ['Yoga', 2.5], ['Pilates', 3], ['Roeien', 7], ['Dansen', 5], ['Voetbal / hockey', 7], ['Tennis / padel', 7], ['Klimmen', 7], ['Anders', 5]];
+  function burned(d) { return (getDay(d).tr || []).reduce(function (a, t) { return a + (t.kcal || 0); }, 0); }
+  function estKcal(type, min) {
+    var met = (TRAIN.filter(function (t) { return t[0] === type; })[0] || [0, 5])[1];
+    var kg = lastWeight() || (S.profile && S.profile.kg) || 70;
+    return Math.round(met * kg * min / 60);
+  }
+  function trainCard(D) {
+    var tr = D.tr || [], tot = tr.reduce(function (a, t) { return a + (t.kcal || 0); }, 0);
+    var h = '<div class="card"><div class="row sp"><h2 style="margin:0">Training</h2><b>' + (tot ? fmt(tot) + ' kcal' : '') + '</b></div>';
+    tr.forEach(function (t) { h += '<button class="entry" data-a="edittr" data-id="' + t.id + '"><span>' + esc(t.type) + '<small>' + fmt(t.min) + ' min' + (t.note ? ' · ' + esc(t.note) : '') + '</small></span><b>' + fmt(t.kcal) + '</b></button>'; });
+    return h + '<button class="btn alt sm full" style="margin-top:8px" data-a="addtr">+ Training</button></div>';
+  }
+  var trCtx = null;
+  function trainSheet(t) {
+    trCtx = t || null;
+    var cur = t ? t.type : 'Wandelen';
+    openSheet(head(t ? 'Training aanpassen' : 'Training') +
+      '<label for="tt">Soort</label><select id="tt">' + TRAIN.map(function (x) { return '<option' + (x[0] === cur ? ' selected' : '') + '>' + x[0] + '</option>'; }).join('') + '</select>' +
+      '<div class="two"><div><label for="tm">Minuten</label><input id="tm" type="number" inputmode="numeric" value="' + (t ? t.min : 30) + '"></div><div><label for="tk">Verbrande kcal</label><input id="tk" type="number" inputmode="numeric" value="' + (t ? t.kcal : estKcal(cur, 30)) + '"></div></div>' +
+      '<div class="muted" id="tnote">Schatting op basis van soort, duur en je gewicht. Heb je een sporthorloge of de Gezondheid-app, vul dan die waarde in.</div>' +
+      '<label for="tn">Notitie (optioneel)</label><input id="tn" value="' + esc(t && t.note || '') + '" placeholder="bijv. 5 km of bovenlichaam">' +
+      '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="trsave">Opslaan</button>' + (t ? '<button class="btn bad" data-a="trdel">Verwijder</button>' : '') + '</div>');
+    trTouched = !!t;
+  }
+  var trTouched = false;
+
   /* ---------- schermen ---------- */
   var tab = 'dag';
   var range = 14;
@@ -270,9 +300,9 @@
 
   function renderDay() {
     var D = getDay(day), T = totals(day), kt = S.targets.kcal || 0;
-    var left = kt - T.kcal;
+    var bu = burned(day), credit = bu * (S.goals.burn || 0), left = kt + credit - T.kcal;
     var h = '<div class="date"><button data-a="prev" aria-label="Vorige dag">‹</button><b>' + esc(dayName(day)) + '</b><button data-a="next" aria-label="Volgende dag">›</button></div>';
-    h += '<div class="card"><div class="row sp"><div><div class="big">' + fmt(T.kcal) + '</div><div class="muted">van ' + fmt(kt) + ' kcal</div></div>' +
+    h += '<div class="card"><div class="row sp"><div><div class="big">' + fmt(T.kcal) + '</div><div class="muted">van ' + fmt(kt) + (credit ? ' + ' + fmt(credit) + ' training' : '') + ' kcal</div></div>' +
       '<div style="text-align:right"><div class="big" style="color:' + (left < 0 ? 'var(--danger)' : 'var(--brand)') + '">' + fmt(Math.abs(left)) + '</div><div class="muted">' + (left < 0 ? 'kcal over' : 'kcal over te eten') + '</div></div></div>' +
       '<div style="margin:10px 0">' + barHtml('kcal', T.kcal) + '</div><div class="macros">' +
       ['prot', 'carb', 'fat'].map(function (k) { return '<div><b>' + NBY[k].n + '</b><br>' + fmt(T[k]) + ' / ' + fmt(S.targets[k]) + ' g' + barHtml(k, T[k]) + '</div>'; }).join('') + '</div></div>';
@@ -290,6 +320,7 @@
     h += '<div class="card"><div class="row sp"><h2 style="margin:0">Water</h2><b>' + fmt((D.w || 0) / 1000, 2) + ' l</b></div><div class="row" style="margin-top:10px">' +
       '<button class="btn alt sm grow" data-a="water" data-v="250">+ glas</button><button class="btn alt sm grow" data-a="water" data-v="500">+ fles</button><button class="btn alt sm" data-a="water" data-v="-250">−</button></div></div>';
 
+    h += trainCard(D);
     h += healthCard(D);
 
     if (!D.e.length) {
@@ -361,6 +392,7 @@
     h += '<div class="card"><h2>Eiwit per dag</h2>' + barChart(tots.map(function (t) { return t.prot; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.prot, '#e5637a') + '<div class="muted">Gemiddeld ' + fmt(avg.prot) + ' g.</div></div>';
     h += '<div class="card"><h2>Stappen per dag</h2>' + barChart(days.map(function (d) { return getDay(d).steps || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.steps, '#4a90d9') + '</div>';
     h += '<div class="card"><h2>Slaap per dag</h2>' + barChart(days.map(function (d) { return getDay(d).sleep || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.sleep, '#7e57c2') + '</div>';
+    h += '<div class="card"><h2>Training: verbrande kcal</h2>' + barChart(days.map(burned), [dayShort(days[0]), dayShort(days[days.length - 1])], 0, '#e07b39') + '<div class="muted">' + days.filter(function (d) { return burned(d) > 0; }).length + ' trainingsdagen in deze periode.</div></div>';
     var wp = Object.keys(S.weights).sort().map(function (d) { return { t: parse(d).getTime(), v: S.weights[d] }; });
     h += '<div class="card"><div class="row sp"><h2 style="margin:0">Gewicht</h2><button class="btn sm" data-a="measure">Meting</button></div>' + lineChart(wp.slice(-60), 'kg') + '</div>';
     var wa = Object.keys(S.waist).sort().map(function (d) { return { t: parse(d).getTime(), v: S.waist[d] }; });
@@ -387,6 +419,7 @@
     view.innerHTML =
       '<div class="card"><h2>Mijn doel</h2><div class="muted">' + fmt(t.kcal) + ' kcal · ' + fmt(t.prot) + ' g eiwit' + (S.profile ? ' · ' + esc(S.profile.goalName) : '') + '</div>' +
       '<div class="row" style="margin-top:10px"><button class="btn grow" data-a="calc">Doel berekenen</button><button class="btn alt grow" data-a="targets">Doelen aanpassen</button></div></div>' +
+      '<div class="card"><h2>Training telt mee</h2><div class="muted">Hoeveel van je verbrande calorieën mag je extra eten? Schattingen zijn vaak te hoog, dus de helft is een veilige keuze bij afvallen.</div><div class="chips">' + [[0, 'Niet'], [0.5, 'Voor de helft'], [1, 'Volledig']].map(function (o) { return '<button class="chip' + (S.goals.burn === o[0] ? ' on' : '') + '" data-a="burn" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="card"><h2>Vasten</h2>' + fastHtml() + '</div>' +
       '<div class="card"><h2>Meting invoeren</h2><button class="btn alt full" data-a="measure">Gewicht of tailleomtrek</button></div>' +
       '<div class="card"><h2>Back-up</h2><div class="muted">Alles staat alleen op dit toestel, ook je cyclus. Maak regelmatig een back-up (bewaar het bestand in iCloud Drive). Als je de app van het beginscherm haalt, is alles weg.</div>' +
@@ -645,8 +678,8 @@
   function csv() {
     var rows = [['datum', 'maaltijd', 'product', 'gram'].concat(NUT.map(function (n) { return n.n + ' (' + n.u + ')'; }))];
     Object.keys(S.log).sort().forEach(function (d) { S.log[d].e.forEach(function (e) { var n = entryN(e); rows.push([d, e.meal, e.name, e.g].concat(NUT.map(function (x) { return r(n[x.k], 2); }))); }); });
-    rows.push([]); rows.push(['datum', 'stappen', 'slaap (u)', 'water (ml)', 'stemming', 'klachten']);
-    Object.keys(S.log).sort().forEach(function (d) { var L = S.log[d]; rows.push([d, L.steps || '', L.sleep || '', L.w || '', L.mood || '', (L.sym || []).join(', ')]); });
+    rows.push([]); rows.push(['datum', 'stappen', 'slaap (u)', 'water (ml)', 'stemming', 'klachten', 'training', 'verbrand (kcal)']);
+    Object.keys(S.log).sort().forEach(function (d) { var L = S.log[d]; rows.push([d, L.steps || '', L.sleep || '', L.w || '', L.mood || '', (L.sym || []).join(', '), (L.tr || []).map(function (t) { return t.type + ' ' + t.min + ' min'; }).join(', '), (L.tr || []).reduce(function (a, t) { return a + (t.kcal || 0); }, 0) || '']); });
     download('bordje-dagboek.csv', '\ufeff' + rows.map(function (r2) { return r2.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(';'); }).join('\n'), 'text/csv');
   }
 
@@ -655,6 +688,15 @@
     var b = ev.target.closest('[data-a]'); if (!b) return;
     var a = b.dataset.a, D;
     switch (a) {
+      case 'addtr': trainSheet(null); break;
+      case 'edittr': var tt0 = (getDay(day).tr || []).filter(function (x) { return x.id === b.dataset.id; })[0]; if (tt0) trainSheet(tt0); break;
+      case 'trsave':
+        D = getDay(day, true); D.tr = D.tr || []; var tmin = num($('tm').value), tk = num($('tk').value);
+        if (!(tmin > 0)) { toast('Vul de minuten in'); break; }
+        var obj = trCtx || { id: uid() }; obj.type = $('tt').value; obj.min = tmin; obj.kcal = tk; obj.note = $('tn').value.trim();
+        if (!trCtx) D.tr.push(obj); save(); closeSheet(); break;
+      case 'trdel': D = getDay(day, true); D.tr = (D.tr || []).filter(function (x) { return x !== trCtx; }); save(); closeSheet(); break;
+      case 'burn': S.goals.burn = +b.dataset.v; save(); renderMore(); break;
       case 'steps': stepsSheet(); break;
       case 'stepsave': D = getDay(day, true); D.steps = num($('sv').value); S.goals.steps = num($('sg').value) || 8000; save(); closeSheet(); break;
       case 'sleep': sleepSheet(); break;
@@ -759,7 +801,10 @@
     var q = $('q').value.trim(), list = q ? search(q) : S.recent.map(findFood).filter(Boolean);
     $('results').innerHTML = list.map(function (f) { return '<button class="hit" data-a="recpick" data-id="' + f.id + '"><b>' + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g</small></button>'; }).join('') || '<div class="muted">Typ om te zoeken.</div>';
   }
-  sheet.addEventListener('input', function (e) { if (e.target.id === 'q' && $('results') && !e.target.oninput) results(); if (e.target.id === 'amt') amtPreview(); if (e.target.id === 'amp' && amountCtx && amountCtx.por) { $('amt').value = r(num(e.target.value) * amountCtx.por, 1); var gp = num($('amt').value), pp = (amountCtx.entry || amountCtx.f).p; $('amtprev').innerHTML = '<div class="row sp"><b>' + fmt(pp.kcal * gp / 100) + ' kcal</b><span class="muted">E ' + fmt(pp.prot * gp / 100, 1) + ' · K ' + fmt(pp.carb * gp / 100, 1) + ' · V ' + fmt(pp.fat * gp / 100, 1) + ' g</span></div>'; } });
+  sheet.addEventListener('input', function (e) {
+    if ((e.target.id === 'tt' || e.target.id === 'tm') && !trTouched) $('tk').value = estKcal($('tt').value, num($('tm').value));
+    if (e.target.id === 'tk') trTouched = true;
+    if (e.target.id === 'q' && $('results') && !e.target.oninput) results(); if (e.target.id === 'amt') amtPreview(); if (e.target.id === 'amp' && amountCtx && amountCtx.por) { $('amt').value = r(num(e.target.value) * amountCtx.por, 1); var gp = num($('amt').value), pp = (amountCtx.entry || amountCtx.f).p; $('amtprev').innerHTML = '<div class="row sp"><b>' + fmt(pp.kcal * gp / 100) + ' kcal</b><span class="muted">E ' + fmt(pp.prot * gp / 100, 1) + ' · K ' + fmt(pp.carb * gp / 100, 1) + ' · V ' + fmt(pp.fat * gp / 100, 1) + ' g</span></div>'; } });
 
   /* start */
   setTimeout(loadNevo, 300); setTimeout(loadUsda, 900);
