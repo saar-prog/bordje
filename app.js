@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.6.2';
+  var VER = '1.6.3';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -444,6 +444,7 @@
       '<div class="card"><h2>Mijn doel</h2><div class="muted">' + fmt(t.kcal) + ' kcal · ' + fmt(t.prot) + ' g eiwit' + (S.profile ? ' · ' + esc(S.profile.goalName) : '') + '</div>' +
       '<div class="row" style="margin-top:10px"><button class="btn grow" data-a="calc">Doel berekenen</button><button class="btn alt grow" data-a="targets">Doelen aanpassen</button></div></div>' +
       '<div class="card"><h2>Training telt mee</h2><div class="muted">Hoeveel van je verbrande calorieën mag je extra eten? Schattingen zijn vaak te hoog, dus de helft is een veilige keuze bij afvallen.</div><div class="chips">' + [[0, 'Niet'], [0.5, 'Voor de helft'], [1, 'Volledig']].map(function (o) { return '<button class="chip' + (S.goals.burn === o[0] ? ' on' : '') + '" data-a="burn" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
+      '<div class="card"><h2>App bijwerken</h2><div class="muted">Versie ' + VER + '. Als je een nieuwe functie mist: tik hieronder. Je gegevens blijven bewaard.</div><button class="btn alt full" style="margin-top:10px" data-a="refresh">Nu bijwerken</button></div>' +
       '<div class="card"><h2>Voorkeursbron voor zoeken</h2><div class="muted">NEVO is Nederlands (RIVM). USDA is Amerikaans en wordt ook door Cronometer gebruikt. Waarden kunnen verschillen: aalbessen zijn 36 kcal in NEVO en 56 in USDA. Je ziet beide in de resultaten, de voorkeursbron staat bovenaan.</div><div class="chips">' + [['nevo', 'NEVO eerst'], ['usda', 'USDA eerst']].map(function (o) { return '<button class="chip' + ((S.goals.src || 'nevo') === o[0] ? ' on' : '') + '" data-a="src" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="card"><h2>Vasten</h2>' + fastHtml() + '</div>' +
       '<div class="card"><h2>Meting invoeren</h2><button class="btn alt full" data-a="measure">Gewicht of tailleomtrek</button></div>' +
@@ -818,6 +819,10 @@
         var obj = trCtx || { id: uid() }; obj.type = $('tt').value; obj.min = tmin; obj.kcal = tk; obj.note = $('tn').value.trim();
         if (!trCtx) D.tr.push(obj); save(); closeSheet(); break;
       case 'trdel': D = getDay(day, true); D.tr = (D.tr || []).filter(function (x) { return x !== trCtx; }); save(); closeSheet(); break;
+      case 'refresh':
+        (window.caches ? caches.keys().then(function (k) { return Promise.all(k.map(function (x) { return caches.delete(x); })); }) : Promise.resolve())
+          .then(function () { return navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (x) { return x.unregister(); })); }) : null; })
+          .then(function () { location.reload(); }); break;
       case 'src': S.goals.src = b.dataset.v; save(); renderMore(); break;
       case 'burn': S.goals.burn = +b.dataset.v; save(); renderMore(); break;
       case 'steps': stepsSheet(); break;
