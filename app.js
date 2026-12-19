@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.7.1';
+  var VER = '1.8.2';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -164,7 +164,7 @@
         var p = {}; for (var j = 0; j < K.length; j++) p[K[j]] = r[2 + j];
         p.salt = Math.round(p.sodium * 2.5) / 1000; delete p.sodium;
         var pf = portFor(r[0]);
-        return { id: 'n' + i, name: r[0], portion: pf ? pf[1] : 0, unit: pf ? pf[2] : '', p: p, builtin: true, nevo: true, n: norm(r[0] + ' ' + (r[30] || '')) };
+        return { id: 'n' + i, name: r[0], portion: pf ? pf[1] : 0, unit: pf ? pf[2] : '', p: p, builtin: true, nevo: true, nn: norm(r[0]), n: norm(r[0] + ' ' + (r[30] || '')) };
       });
       window.BORDJE_NEVO_ROWS = null; migrate();
       var q = $('q'); if (q && !sheet.hidden && $('results') && q.value && !q.oninput) results();
@@ -191,14 +191,22 @@
   function search(q) {
     var words = norm(q).split(/\s+/).filter(Boolean);
     var alts = words.map(function (w) { var e = NL[w]; return e ? e.toLowerCase().split(/\s+/) : []; });
-    function score(n, ws, al) {
-      var sc = 2;
+    function score(n, ws, al, nn) {
+      nn = nn || n;
+      var sc = 9;
       for (var x = 0; x < ws.length; x++) {
         var best = 0, cands = [ws[x]].concat(al && al[x] && al[x].length ? [al[x]] : []);
         cands.forEach(function (c) {
-          var parts = Array.isArray(c) ? c : [c], b = 3;
-          parts.forEach(function (w) { var k = n.indexOf(w); if (k < 0) b = 0; else if (b) b = Math.min(b, (k === 0 || /[^a-z0-9]/.test(n.charAt(k - 1))) ? 2 : 1); });
-          best = Math.max(best, b);
+          var parts = Array.isArray(c) ? c : [c], b = 9;
+          parts.forEach(function (w) {
+            var v = 0;
+            if (nn.indexOf(w) === 0) v = 4;
+            else if (new RegExp('(^|[^a-z0-9])' + w.replace(/[^a-z0-9]/g, '')).test(nn)) v = 3;
+            else if (new RegExp('(^|[^a-z0-9])' + w.replace(/[^a-z0-9]/g, '')).test(n)) v = 2;
+            else if (n.indexOf(w) >= 0) v = 1;
+            b = Math.min(b, v);
+          });
+          best = Math.max(best, b === 9 ? 0 : b);
         });
         if (!best) return 0;
         sc = Math.min(sc, best);
@@ -211,7 +219,7 @@
       var si = src === usdaFoods ? 1 : 0;
       if (!src.length) return;
       var hits = [];
-      for (var k = 0; k < src.length; k++) { var sc = score(src[k].n, words, si ? alts : null); if (sc) hits.push([sc, src[k]]); }
+      for (var k = 0; k < src.length; k++) { var sc = score(src[k].n, words, si ? alts : null, src[k].nn || src[k].n); if (sc) hits.push([sc, src[k]]); }
       hits.sort(function (a, b) { return (b[0] - a[0]) || (a[1].name.length - b[1].name.length); });
       list = list.concat(hits.slice(0, 40).map(function (h) { return h[1]; }));
     });
@@ -648,6 +656,105 @@
     save(); toast('Opgeslagen'); closeSheet();
   }
 
+
+  /* ---------- recept uit geplakte tekst ---------- */
+  var UNITS = { g: ['g', 1], gr: ['g', 1], gram: ['g', 1], kg: ['g', 1000], kilo: ['g', 1000], mg: ['g', 0.001], ml: ['ml', 1], cl: ['ml', 10], dl: ['ml', 100], l: ['ml', 1000], liter: ['ml', 1000],
+    el: ['el', 15], eetlepel: ['el', 15], eetlepels: ['el', 15], tl: ['tl', 5], theelepel: ['tl', 5], theelepels: ['tl', 5], koffielepel: ['tl', 5], tbsp: ['el', 15], tsp: ['tl', 5], cup: ['ml', 240], cups: ['ml', 240], kopje: ['ml', 150], oz: ['g', 28.35], lb: ['g', 453.6],
+    stuk: ['stuk', 0], stuks: ['stuk', 0], st: ['stuk', 0], stukje: ['stuk', 0], stukjes: ['stuk', 0], plak: ['plak', 20], plakken: ['plak', 20], plakje: ['plak', 20], plakjes: ['plak', 20], snee: ['snee', 35], sneden: ['snee', 35], sneetje: ['snee', 35], sneetjes: ['snee', 35],
+    teen: ['teen', 4], tenen: ['teen', 4], teentje: ['teen', 4], teentjes: ['teen', 4], bosje: ['bosje', 30], handje: ['handje', 25], handjes: ['handje', 25], blik: ['blik', 400], blikje: ['blik', 400], pak: ['pak', 250], zakje: ['zakje', 100], snufje: ['snufje', 0.5], mespunt: ['snufje', 0.5], scheutje: ['ml', 15], scheut: ['ml', 15] };
+  var SKIP = /^(zout|peper|water|naar smaak|ijs|ijsblokjes|bloem om|olie om)/;
+  var NOISE = /\b(grote|grove|kleine|middelgrote|verse|vers|gesneden|gehakte|gehakt|in blokjes|in plakjes|in reepjes|geraspte|geraspt|fijngesneden|fijn|grof|ongeveer|ca|circa|optioneel|desgewenst|naar keuze|extra|biologische|rijpe|gekookte)\b/g;
+  function parseQty(str) {
+    var map = { '½': 0.5, '¼': 0.25, '¾': 0.75, '⅓': 0.33, '⅔': 0.67 };
+    var m = str.match(/^\s*(\d+)?\s*([½¼¾⅓⅔]|\d+\s*\/\s*\d+)/);
+    if (m) { var f = map[m[2]] != null ? map[m[2]] : (function () { var a = m[2].split('/'); return +a[0] / +a[1]; })(); return { q: (m[1] ? +m[1] : 0) + f, rest: str.slice(m[0].length) }; }
+    m = str.match(/^\s*(\d+(?:[.,]\d+)?)(?:\s*(?:-|–|tot)\s*(\d+(?:[.,]\d+)?))?/);
+    if (m) { var a = num(m[1]), b2 = m[2] ? num(m[2]) : a; return { q: (a + b2) / 2, rest: str.slice(m[0].length) }; }
+    return null;
+  }
+  function parseLine(raw) {
+    var line = raw.replace(/^[\s•*·\-–—\u2022]+/, '').replace(/^\d+[.)]\s+(?=\d|\w)/, function (x) { return /^\d+\.\s+\d/.test(x) ? x : ''; }).trim();
+    if (!line || /:$/.test(line) || /^(ingredi|bereiding|benodigd|voor de|voor het)/i.test(line)) return null;
+    var por = line.match(/(\d+)\s*(personen|persoon|porties|portie|servings)/i); if (por && !/\d+\s*(g|ml|el|tl)\b/i.test(line)) return { portions: +por[1] };
+    var qp = parseQty(line), q = null, rest = line, unit = '', mult = 0;
+    if (qp) { q = qp.q; rest = qp.rest.replace(/^\s+/, ''); }
+    var w = rest.match(/^([A-Za-zéëï]+)\.?\s*(.*)$/);
+    if (w && UNITS[w[1].toLowerCase()] && (qp || /^(snufje|mespunt|scheutje)$/i.test(w[1]))) { var u = UNITS[w[1].toLowerCase()]; unit = u[0]; mult = u[1]; rest = w[2].replace(/^(van|of)\s+/i, ''); if (q == null) q = 1; }
+    var name = rest.replace(/\([^)]*\)/g, ' ').split(/[,;]| of /)[0].replace(NOISE, ' ').replace(/\s+/g, ' ').trim();
+    if (!name) return null;
+    if (SKIP.test(name.toLowerCase()) && !qp) return { skip: true, text: raw.trim() };
+    return { text: raw.trim(), name: name, q: q == null ? 1 : q, unit: unit, mult: mult, noq: q == null };
+  }
+  var SING = { eieren: 'ei', eitjes: 'ei', tomaten: 'tomaat', tomatenblokjes: 'tomaat', tomatenpuree: 'tomatenpuree', uien: 'ui', sjalotten: 'sjalot', aardappelen: 'aardappel', aardappels: 'aardappel', bananen: 'banaan', wortelen: 'wortel', wortels: 'wortel', peren: 'peer', appels: 'appel', citroenen: 'citroen', champignons: 'champignon', paprikas: 'paprika', komkommers: 'komkommer', courgettes: 'courgette', bonen: 'boon', noten: 'noten', aubergines: 'aubergine' };
+  var ALIAS = { ei: 'ei kippen- rauw gem', olijfolie: 'olie olijf-', zonnebloemolie: 'olie zonnebloem-', olie: 'olie zonnebloem-', boter: 'boter gezouten', margarine: 'margarine', melk: 'melk halfvolle', room: 'slagroom', slagroom: 'slagroom', suiker: 'suiker kristal-', bloem: 'bloem tarwe', meel: 'bloem tarwe', rijst: 'rijst witte rauw', pasta: 'pasta witte rauw', spaghetti: 'pasta witte rauw', macaroni: 'pasta witte rauw', yoghurt: 'yoghurt halfvolle', kwark: 'kwark magere', kaas: 'kaas jong belegen', zout: 'zout keuken-', peper: 'peper zwarte', knoflook: 'knoflook rauw', ui: 'ui rauw', tomaat: 'tomaat gewoon rauw', wortel: 'wortel rauw', paprika: 'paprika rode rauw', komkommer: 'komkommer m schil rauw', aardappel: 'aardappelen rauw', spinazie: 'spinazie rauw', broccoli: 'broccoli rauw', courgette: 'courgette rauw', champignon: 'champignons rauw', kipfilet: 'kipfilet rauw', gehakt: 'rundergehakt rauw', honing: 'honing', havermout: 'havermout', brood: 'tarwebrood volkoren' };
+  function singular(w) { w = w.toLowerCase(); if (SING[w]) return SING[w]; return w.replace(/(blokjes|stukjes|plakjes|snippers|schijfjes|reepjes)$/, ''); }
+  function matchFood(name) {
+    name = name.split(' ').map(singular).join(' ');
+    var cooked = /(gekookt|gebakken|bereid|gebraden|gestoofd|gegrild)/i.test(name);
+    if (ALIAS[name.toLowerCase()]) { var al = search(ALIAS[name.toLowerCase()]); if (al.length) return al[0]; }
+    var words = name.split(' ').filter(Boolean), tries = [name];
+    for (var i = 1; i < words.length; i++) { tries.push(words.slice(i).join(' ')); tries.push(words.slice(0, words.length - i).join(' ')); }
+    for (var j = 0; j < tries.length; j++) {
+      var r2 = search(tries[j]);
+      if (r2.length) { if (!cooked) { var raw = r2.slice(0, 6).filter(function (f) { return /\brauw\b/i.test(f.name); })[0]; if (raw && !/gekookt|bereid/i.test(r2[0].name) === false) return raw; } return r2[0]; }
+    }
+    return null;
+  }
+  function gramsFor(row, f) {
+    var q = row.q, guess = false, g;
+    if (!f) return { g: 0, guess: true };
+    if (row.unit === 'g') g = q * row.mult;
+    else if (row.unit === 'ml') g = q * row.mult;
+    else if (row.unit === 'el' || row.unit === 'tl') { var fu = (f.unit || '').toLowerCase(); g = (f.portion && (fu === 'eetlepel' && row.unit === 'el' || fu === 'theelepel' && row.unit === 'tl')) ? q * f.portion : q * row.mult; if (!(f.portion && fu === 'eetlepel') ) guess = true; }
+    else if (f.portion && (!row.unit || row.unit === 'stuk' || (f.unit || '').toLowerCase() === row.unit)) g = q * f.portion;
+    else if (row.unit && row.mult) { g = q * row.mult; guess = true; }
+    else { g = q * 100; guess = true; }
+    return { g: Math.round(g * 10) / 10, guess: guess };
+  }
+  var imp = null;
+  function importSheet(text) {
+    openSheet(head('Recept uit tekst') + '<div class="muted">Plak de ingrediëntenlijst van een website of app. Eén ingrediënt per regel, bijvoorbeeld "200 g pasta", "2 el olijfolie" of "1 ui". Ik zoek de producten erbij en jij controleert het.</div>' +
+      '<textarea id="imptext" rows="10" placeholder="200 g pasta&#10;2 el olijfolie&#10;1 ui&#10;3 tenen knoflook&#10;150 g kipfilet" style="margin-top:10px">' + esc(text || '') + '</textarea>' +
+      '<button class="btn full" style="margin-top:12px" data-a="impparse">Zoek de producten</button><button class="btn alt full" style="margin-top:8px" data-a="impback">Terug naar het recept</button>');
+  }
+  function impParse() {
+    var lines = $('imptext').value.split(/\n+/), rows = [], por = null, skipped = [];
+    lines.forEach(function (l) {
+      var p = parseLine(l); if (!p) return;
+      if (p.portions) { por = p.portions; return; }
+      if (p.skip) { skipped.push(p.text); return; }
+      var f = matchFood(p.name), gg = gramsFor(p, f);
+      rows.push({ text: p.text, f: f, g: gg.g, guess: gg.guess || !f });
+    });
+    if (!rows.length) { toast('Ik vond geen ingrediënten in de tekst'); return; }
+    imp = { rows: rows, portions: por, skipped: skipped, text: $('imptext').value };
+    impReview();
+  }
+  function impKcal(row) { return row.f ? row.f.p.kcal * row.g / 100 : 0; }
+  function impReview() {
+    var tot = imp.rows.reduce(function (a, r) { return a + impKcal(r); }, 0);
+    var h = head('Controleer ingrediënten') + '<div class="muted">Tik op een product om een ander product te kiezen. Pas de gram aan waar nodig. Met ⚠ is het gewicht een schatting.</div><div style="margin-top:10px">';
+    imp.rows.forEach(function (r, i) {
+      h += '<div class="card" style="padding:10px 12px"><div class="muted">' + esc(r.text) + '</div>' +
+        '<button class="hit" style="margin:6px 0" data-a="imppick" data-i="' + i + '"><b>' + (r.f ? esc(r.f.name) : 'Geen product gevonden, tik om te zoeken') + '</b>' + (r.f ? '<small>' + fmt(r.f.p.kcal) + ' kcal per 100 g' + (r.f.nevo ? ' · NEVO' : r.f.usda ? ' · USDA' : '') + '</small>' : '') + '</button>' +
+        '<div class="row"><input id="impg' + i + '" type="number" inputmode="decimal" value="' + r.g + '" style="width:110px" data-i="' + i + '"><span>g</span><span class="grow muted" id="impk' + i + '">' + (r.guess ? '⚠ ' : '') + fmt(impKcal(r)) + ' kcal</span><button class="btn alt sm" data-a="impdel" data-i="' + i + '">✕</button></div></div>';
+    });
+    h += '</div>' + (imp.skipped.length ? '<div class="muted">Overgeslagen (te weinig om mee te tellen): ' + esc(imp.skipped.join(', ')) + '</div>' : '') +
+      '<div class="card"><b>Totaal <span id="imptot">' + fmt(tot) + '</span> kcal</b>' + (imp.portions ? '<div class="muted">Recept voor ' + imp.portions + ' porties</div>' : '') + '</div>' +
+      '<button class="btn full" data-a="impadd">Toevoegen aan het recept</button><button class="btn alt full" style="margin-top:8px" data-a="impedit">‹ Tekst aanpassen</button>';
+    openSheet(h);
+  }
+  var impPickIdx = -1;
+  function impPicker(i) {
+    impPickIdx = i;
+    openSheet(head('Product kiezen') + '<input id="q" type="search" placeholder="Zoek een product" autocomplete="off" value="' + esc((imp.rows[i].text || '').replace(/^[\d\s.,\/½¼¾]+/, '')) + '"><div id="results" style="margin-top:10px"></div>', true);
+    $('q').oninput = ipResults; ipResults(); $('q').focus();
+  }
+  function ipResults() {
+    var q = $('q').value.trim(), list = q ? search(q) : [];
+    $('results').innerHTML = list.map(function (f) { return '<button class="hit" data-a="impset" data-id="' + f.id + '"><b>' + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g</small></button>'; }).join('') || '<div class="muted">Typ om te zoeken.</div>';
+  }
+
   /* recepten */
   var rec = null;
   function recipeSheet(f) {
@@ -658,7 +765,7 @@
       '<label for="rp">Aantal porties</label><input id="rp" type="number" inputmode="numeric" value="' + rec.portions + '">' +
       '<h2 style="margin-top:16px">Ingrediënten</h2>' +
       rec.items.map(function (it, i) { return '<div class="entry"><span>' + esc(it.name) + '<small>' + fmt(it.g) + ' g</small></span><button class="btn alt sm" data-a="recdel" data-i="' + i + '">✕</button></div>'; }).join('') +
-      '<button class="btn alt full" style="margin-top:8px" data-a="recadd">+ Ingrediënt</button>' +
+      '<button class="btn alt full" style="margin-top:8px" data-a="recadd">+ Ingrediënt</button><button class="btn alt full" style="margin-top:8px" data-a="impstart">📋 Ingrediënten plakken uit tekst</button>' +
       '<div class="card" style="margin-top:14px"><b>Per portie:</b> ' + fmt(tot.kcal / Math.max(1, rec.portions)) + ' kcal · E ' + fmt(tot.prot / Math.max(1, rec.portions)) + ' · K ' + fmt(tot.carb / Math.max(1, rec.portions)) + ' · V ' + fmt(tot.fat / Math.max(1, rec.portions)) + ' g<div class="muted">Totaal gewicht ' + fmt(tot.g) + ' g. Weeg het eindgerecht en vul dat in als je wilt (anders tel ik de rauwe ingrediënten).</div>' +
       '<label for="rw">Gewicht eindgerecht in gram (optioneel)</label><input id="rw" type="number" inputmode="decimal" value="' + (rec.weight || '') + '"></div>' +
       '<div class="row"><button class="btn grow" data-a="recsave">Opslaan</button><button class="btn alt" data-a="reccancel">Annuleren</button></div>';
@@ -893,6 +1000,18 @@
       case 'contrib': contribSheet(b.dataset.k, b.dataset.scope); break;
       case 'contribback': contribSheet(b.dataset.k, 'range'); break;
       case 'contribday': contribSheet(b.dataset.k, 'day', b.dataset.d); break;
+      case 'impstart': keepRec(); importSheet(''); break;
+      case 'impparse': impParse(); break;
+      case 'impback': recipeSheet(); break;
+      case 'impedit': importSheet(imp ? imp.text : ''); break;
+      case 'impdel': imp.rows.splice(+b.dataset.i, 1); impReview(); break;
+      case 'imppick': impPicker(+b.dataset.i); break;
+      case 'impset': var nf = findFood(b.dataset.id); var rw = imp.rows[impPickIdx]; rw.f = nf; var parsed = parseLine(rw.text), gg2 = parsed && parsed.name ? gramsFor(parsed, nf) : { g: rw.g, guess: true }; rw.g = gg2.g; rw.guess = gg2.guess; impReview(); break;
+      case 'impadd':
+        if (!rec) rec = { id: '', name: '', portions: 4, items: [] };
+        imp.rows.forEach(function (r2) { if (r2.f && r2.g > 0) rec.items.push({ name: r2.f.name, g: r2.g, p: r2.f.p }); });
+        if (imp.portions) rec.portions = imp.portions;
+        imp = null; recipeSheet(); toast('Ingrediënten toegevoegd'); break;
       case 'steps': stepsSheet(); break;
       case 'stepsave': D = getDay(day, true); D.steps = num($('sv').value); S.goals.steps = num($('sg').value) || 8000; save(); closeSheet(); break;
       case 'sleep': sleepSheet(); break;
@@ -1003,6 +1122,7 @@
   }
   sheet.addEventListener('change', function (e) { if (e.target.id === 'fu') fsum(); });
   sheet.addEventListener('input', function (e) {
+    if (/^impg\d+$/.test(e.target.id) && imp) { var ri = +e.target.dataset.i; imp.rows[ri].g = num(e.target.value); imp.rows[ri].guess = false; $('impk' + ri).textContent = fmt(impKcal(imp.rows[ri])) + ' kcal'; $('imptot').textContent = fmt(imp.rows.reduce(function (a, r) { return a + impKcal(r); }, 0)); }
     if (/^(n_|fp$|fq$)/.test(e.target.id)) fsum();
     if ((e.target.id === 'tt' || e.target.id === 'tm') && !trTouched) $('tk').value = estKcal($('tt').value, num($('tm').value));
     if (e.target.id === 'tk') trTouched = true;
