@@ -1,5 +1,5 @@
 /* Bewaart de app op de telefoon, zodat hij ook zonder internet werkt. */
-var CACHE = 'bordje-1.7.0';
+var CACHE = 'bordje-1.7.1';
 var FILES = ['./', 'index.html', 'style.css', 'app.js', 'foods.js', 'nevo.js', 'usda.js', 'lib/zxing.min.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', function (e) {
   /* cache:'reload' = altijd vers van het netwerk, nooit uit de HTTP-cache van de browser */

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.7.0';
+  var VER = '1.7.1';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -318,8 +318,9 @@
 
 
   /* welke producten dragen het meest bij aan een voedingsstof */
-  function contribSheet(k, scope) {
-    var n = NBY[k], days = scope === 'day' ? [day] : lastDays(range), agg = {}, total = 0, logged = 0;
+  function contribSheet(k, scope, dstr) {
+    var dd = dstr || day;
+    var n = NBY[k], days = scope === 'day' ? [dd] : lastDays(range), agg = {}, total = 0, logged = 0;
     days.forEach(function (d) {
       var es = getDay(d).e; if (es.length) logged++;
       es.forEach(function (e) {
@@ -329,7 +330,7 @@
     });
     var list = Object.keys(agg).map(function (x) { return agg[x]; }).filter(function (a) { return a.v > 0; }).sort(function (a, b) { return b.v - a.v; });
     var per = scope === 'day' ? 1 : Math.max(1, logged), t = S.targets[k];
-    var h = head(esc(n.n)) + '<div class="muted">' + (scope === 'day' ? esc(dayName(day)) : 'Laatste ' + range + ' dagen (' + logged + ' met gegevens)') + '</div>' +
+    var h = head(esc(n.n)) + (dstr ? '<button class="btn alt sm" data-a="contribback" data-k="' + k + '" style="margin-bottom:8px">‹ Terug naar de periode</button>' : '') + '<div class="muted">' + (scope === 'day' ? esc(dayName(dd)) : 'Laatste ' + range + ' dagen (' + logged + ' met gegevens)') + '</div>' +
       '<div class="card" style="margin-top:10px"><div class="big">' + fmt(total / per, n.d) + ' <span style="font-size:16px;font-weight:600">' + n.u + (scope === 'day' ? '' : ' per dag') + '</span></div>' +
       (t ? '<div class="muted">' + (n.max ? 'Limiet' : 'Doel') + ' ' + fmt(t, n.d) + ' ' + n.u + ' · ' + Math.round(total / per / t * 100) + '%</div>' : '') + '</div>';
     if (!list.length) h += '<div class="muted">Niets in je dagboek levert deze stof. Dat kan ook komen doordat de bron geen waarde voor deze stof heeft.</div>';
@@ -339,6 +340,16 @@
         '<div class="bar" style="margin:6px 0"><i style="width:' + Math.min(100, pc) + '%"></i></div><small>' + Math.round(pc) + '% van het totaal · ' + a.n + '× gelogd · samen ' + fmt(a.g) + ' g</small></div>';
     });
     if (list.length > 20) h += '<div class="muted">En nog ' + (list.length - 20) + ' andere producten.</div>';
+    if (scope !== 'day') {
+      var tot = days.map(function (d) { return totals(d)[k]; });
+      h += '<h2 style="margin-top:18px">Per dag</h2>' + barChart(tot, [dayShort(days[0]), dayShort(days[days.length - 1])], t, n.max ? '#d98200' : '#1f6f5c') + '<div class="muted" style="margin-bottom:8px">Tik op een dag voor de bijdragers van die dag.</div>';
+      days.slice().reverse().forEach(function (d) {
+        var es = getDay(d).e; if (!es.length) return;
+        var top = es.map(function (e) { return { name: e.name, v: (e.p[k] || 0) * e.g / 100 }; }).filter(function (x) { return x.v > 0; }).sort(function (a, b) { return b.v - a.v; }).slice(0, 2);
+        var tv = totals(d)[k];
+        h += '<button class="hit" data-a="contribday" data-k="' + k + '" data-d="' + d + '"><div class="row sp"><b>' + esc(dayName(d)) + '</b><b>' + fmt(tv, n.d) + ' ' + n.u + (t ? ' · ' + Math.round(tv / t * 100) + '%' : '') + '</b></div><small>' + (top.length ? top.map(function (x) { return esc(x.name) + ' ' + fmt(x.v, n.d); }).join(' · ') : 'Geen bijdrage') + '</small></button>';
+      });
+    }
     openSheet(h);
   }
 
@@ -880,6 +891,8 @@
       case 'src': S.goals.src = b.dataset.v; save(); renderMore(); break;
       case 'burn': S.goals.burn = +b.dataset.v; save(); renderMore(); break;
       case 'contrib': contribSheet(b.dataset.k, b.dataset.scope); break;
+      case 'contribback': contribSheet(b.dataset.k, 'range'); break;
+      case 'contribday': contribSheet(b.dataset.k, 'day', b.dataset.d); break;
       case 'steps': stepsSheet(); break;
       case 'stepsave': D = getDay(day, true); D.steps = num($('sv').value); S.goals.steps = num($('sg').value) || 8000; save(); closeSheet(); break;
       case 'sleep': sleepSheet(); break;
