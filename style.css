@@ -61,3 +61,5 @@ video{width:100%;border-radius:12px;background:#000}
 .scanwrap{position:relative;border-radius:12px;overflow:hidden;background:#000}
 .scanwrap video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
 .aim{position:absolute;left:10%;right:10%;top:20%;bottom:20%;border:3px solid #f4a300;border-radius:12px;pointer-events:none;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
+button.nut{width:100%;background:none;border:0;border-radius:8px;text-align:left;padding:5px 0;color:inherit}
+button.nut:active{background:var(--line)}

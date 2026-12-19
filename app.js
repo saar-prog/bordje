@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.6.5';
+  var VER = '1.7.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -316,6 +316,32 @@
     return list.map(function (x) { return x.n.n.replace('Vitamine ', 'vit. ') + ' ' + fmt(x.v, x.n.d) + ' ' + x.n.u + ' (' + Math.round(x.pc * 100) + '%)'; }).join(' · ');
   }
 
+
+  /* welke producten dragen het meest bij aan een voedingsstof */
+  function contribSheet(k, scope) {
+    var n = NBY[k], days = scope === 'day' ? [day] : lastDays(range), agg = {}, total = 0, logged = 0;
+    days.forEach(function (d) {
+      var es = getDay(d).e; if (es.length) logged++;
+      es.forEach(function (e) {
+        var v = (e.p[k] || 0) * e.g / 100; total += v;
+        var a = agg[e.name] || (agg[e.name] = { name: e.name, v: 0, n: 0, g: 0 }); a.v += v; a.n++; a.g += e.g;
+      });
+    });
+    var list = Object.keys(agg).map(function (x) { return agg[x]; }).filter(function (a) { return a.v > 0; }).sort(function (a, b) { return b.v - a.v; });
+    var per = scope === 'day' ? 1 : Math.max(1, logged), t = S.targets[k];
+    var h = head(esc(n.n)) + '<div class="muted">' + (scope === 'day' ? esc(dayName(day)) : 'Laatste ' + range + ' dagen (' + logged + ' met gegevens)') + '</div>' +
+      '<div class="card" style="margin-top:10px"><div class="big">' + fmt(total / per, n.d) + ' <span style="font-size:16px;font-weight:600">' + n.u + (scope === 'day' ? '' : ' per dag') + '</span></div>' +
+      (t ? '<div class="muted">' + (n.max ? 'Limiet' : 'Doel') + ' ' + fmt(t, n.d) + ' ' + n.u + ' · ' + Math.round(total / per / t * 100) + '%</div>' : '') + '</div>';
+    if (!list.length) h += '<div class="muted">Niets in je dagboek levert deze stof. Dat kan ook komen doordat de bron geen waarde voor deze stof heeft.</div>';
+    list.slice(0, 20).forEach(function (a, i) {
+      var pc = total ? a.v / total * 100 : 0;
+      h += '<div class="hit" style="cursor:default"><div class="row sp"><b>' + (i + 1) + '. ' + esc(a.name) + '</b><b>' + fmt(a.v / per, n.d) + ' ' + n.u + '</b></div>' +
+        '<div class="bar" style="margin:6px 0"><i style="width:' + Math.min(100, pc) + '%"></i></div><small>' + Math.round(pc) + '% van het totaal · ' + a.n + '× gelogd · samen ' + fmt(a.g) + ' g</small></div>';
+    });
+    if (list.length > 20) h += '<div class="muted">En nog ' + (list.length - 20) + ' andere producten.</div>';
+    openSheet(h);
+  }
+
   /* ---------- schermen ---------- */
   var tab = 'dag';
   var range = 14;
@@ -376,7 +402,7 @@
     groups.forEach(function (g) {
       h += '<div class="muted" style="margin-top:8px"><b>' + g + '</b></div>';
       NUT.filter(function (n) { return n.g === g; }).forEach(function (n) {
-        h += '<div class="nut"><span>' + n.n + '</span>' + barHtml(n.k, T[n.k]) + '<span>' + fmt(T[n.k], n.d) + ' / ' + fmt(S.targets[n.k], n.d) + ' ' + n.u + '</span></div>';
+        h += '<button class="nut" data-a="contrib" data-k="' + n.k + '" data-scope="day"><span>' + n.n + '</span>' + barHtml(n.k, T[n.k]) + '<span>' + fmt(T[n.k], n.d) + ' / ' + fmt(S.targets[n.k], n.d) + ' ' + n.u + ' ›</span></button>';
       });
     });
     h += '</div>';
@@ -438,8 +464,8 @@
     h += '<div class="card"><div class="row sp"><h2 style="margin:0">Gewicht</h2><button class="btn sm" data-a="measure">Meting</button></div>' + lineChart(wp.slice(-60), 'kg') + '</div>';
     var wa = Object.keys(S.waist).sort().map(function (d) { return { t: parse(d).getTime(), v: S.waist[d] }; });
     if (wa.length) h += '<div class="card"><h2>Tailleomtrek</h2>' + lineChart(wa.slice(-60), 'cm') + '</div>';
-    h += '<div class="card"><h2>Gemiddelde per voedingsstof</h2><div class="muted">Als % van je doel, over de dagen met gegevens.</div>';
-    NUT.forEach(function (n) { if (n.k === 'kcal') return; h += '<div class="nut"><span>' + n.n + '</span>' + barHtml(n.k, avg[n.k]) + '<span>' + Math.round(pct(n.k, avg[n.k]) * 100) + '%</span></div>'; });
+    h += '<div class="card"><h2>Gemiddelde per voedingsstof</h2><div class="muted">Als % van je doel, over de dagen met gegevens. Tik op een voedingsstof om te zien welke producten het meest bijdroegen.</div>';
+    NUT.forEach(function (n) { h += '<button class="nut" data-a="contrib" data-k="' + n.k + '" data-scope="range"><span>' + n.n + '</span>' + barHtml(n.k, avg[n.k]) + '<span>' + Math.round(pct(n.k, avg[n.k]) * 100) + '% ›</span></button>'; });
     view.innerHTML = h + '</div>';
   }
   function dayShort(d) { return parse(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }); }
@@ -853,6 +879,7 @@
           .then(function () { location.reload(); }); break;
       case 'src': S.goals.src = b.dataset.v; save(); renderMore(); break;
       case 'burn': S.goals.burn = +b.dataset.v; save(); renderMore(); break;
+      case 'contrib': contribSheet(b.dataset.k, b.dataset.scope); break;
       case 'steps': stepsSheet(); break;
       case 'stepsave': D = getDay(day, true); D.steps = num($('sv').value); S.goals.steps = num($('sg').value) || 8000; save(); closeSheet(); break;
       case 'sleep': sleepSheet(); break;
