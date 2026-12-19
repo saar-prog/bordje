@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.6.0';
+  var VER = '1.6.2';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -336,7 +336,7 @@
       var kc = es.reduce(function (a, e) { return a + (e.p.kcal || 0) * e.g / 100; }, 0);
       h += '<div class="card meal"><div class="row sp"><h3>' + m[1] + '</h3><span class="muted">' + (es.length ? fmt(kc) + ' kcal' : '') + '</span></div>';
       es.forEach(function (e) {
-        h += '<button class="entry" data-a="edit" data-id="' + e.id + '"><span>' + esc(e.name) + '<small>' + (e.supp ? fmt(e.g, 2) + ' × ' + esc(e.unit || 'tablet') : (e.portion ? fmt(e.g / e.portion, 1) + ' × ' + esc(unitOf(e)) + ' · ' : '') + fmt(e.g) + ' g') + (e.supp ? ' · ' + esc(microLine(e.p, e.g / 100, 3)) : '') + '</small></span><b>' + (e.supp ? '💊' : fmt((e.p.kcal || 0) * e.g / 100)) + '</b></button>';
+        h += '<button class="entry" data-a="edit" data-id="' + e.id + '"><span>' + esc(e.name) + '<small>' + (e.supp || e.each ? fmt(e.g, 2) + ' × ' + esc(e.unit || 'tablet') : (e.portion ? fmt(e.g / e.portion, 1) + ' × ' + esc(unitOf(e)) + ' · ' : '') + fmt(e.g) + ' g') + (e.supp ? ' · ' + esc(microLine(e.p, e.g / 100, 3)) : '') + '</small></span><b>' + (e.supp ? '💊' : fmt((e.p.kcal || 0) * e.g / 100, (e.p.kcal || 0) * e.g / 100 < 10 ? 1 : 0)) + '</b></button>';
       });
       h += '<button class="btn alt sm full" style="margin-top:8px" data-a="add" data-meal="' + m[0] + '">+ Toevoegen</button></div>';
     });
@@ -497,18 +497,20 @@
   }
   var amountCtx = null;
   function amountSheet(f, entry) {
-    amountCtx = { f: f, entry: entry, supp: !!((entry || f).supp) };
+    amountCtx = { f: f, entry: entry, supp: !!((entry || f).supp), each: !!((entry || f).each) };
     var por = entry ? entry.portion : f.portion, unit = unitOf(entry || f);
     amountCtx.por = por || 0;
     var g = entry ? entry.g : (por || 100);
     var block;
-    if (amountCtx.supp) {
+    if (amountCtx.supp || amountCtx.each) {
       block = '<label for="amt">Aantal ' + esc(unit) + '</label><input id="amt" type="number" inputmode="decimal" value="' + g + '" min="0" step="any"><div class="chips">' + [1, 2, 3, 4].map(function (n) { return '<button class="chip" data-a="amtset" data-v="' + n + '">' + n + '</button>'; }).join('') + '</div>';
     } else {
       block = '<div class="two"><div><label for="amt">Gram of ml</label><input id="amt" type="number" inputmode="decimal" value="' + g + '" min="0" step="any"></div>' +
         (por ? '<div><label for="amp">Aantal ' + esc(unit) + ' (à ' + fmt(por) + ' g)</label><input id="amp" type="number" inputmode="decimal" value="' + r(g / por, 2) + '" min="0" step="any"></div>' : '') + '</div>' +
         '<div class="chips">' + [50, 100, 150, 200, 250].map(function (n) { return '<button class="chip" data-a="amtset" data-v="' + n + '">' + n + '</button>'; }).join('') + (por ? [0.5, 1, 1.5, 2].map(function (x) { return '<button class="chip" data-a="amtset" data-v="' + r(por * x, 1) + '">' + (x === 0.5 ? '½' : x === 1.5 ? '1½' : x) + ' × ' + esc(unit) + '</button>'; }).join('') : '') + '</div>';
     }
+    var src = entry ? null : f, empty = src && src.off && !NUT.some(function (n) { return n.k !== 'salt' && src.p[n.k] > 0; });
+    if (empty) block = '<div class="msg"><b>Open Food Facts heeft geen voedingswaarden voor dit product.</b> Vul ze zelf in van het etiket, dan wordt het jouw eigen product.</div><div class="row" style="margin-bottom:10px"><button class="btn grow" data-a="fixsupp" data-id="' + f.id + '">💊 Als supplement</button><button class="btn alt grow" data-a="fixfood" data-id="' + f.id + '">Als product</button></div>' + block;
     var h = head(esc(entry ? entry.name : f.name)) + block +
       '<div class="card" id="amtprev"></div>' +
       (entry ? '' : '<label for="meal">Maaltijd</label>') + '<select id="meal"' + (entry ? '' : '') + '>' + MEALS.map(function (m) { return '<option value="' + m[0] + '"' + (m[0] === (entry ? entry.meal : curMeal) ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>' +
@@ -532,11 +534,20 @@
       '<label for="fn">Naam</label><input id="fn" value="' + esc(f ? f.name : '') + '">' +
       '<div class="two"><div><label for="fb">Merk (optioneel)</label><input id="fb" value="' + esc(f && f.brand || '') + '"></div><div><label for="fp">Gewicht van 1 stuk of portie (g)</label><input id="fp" type="number" inputmode="decimal" value="' + (f && f.portion || '') + '"></div></div>' +
       '<label for="fq">Hoe heet dat stuk of die portie? (bijv. stuk, ei, boterham)</label><input id="fq" value="' + esc(f && f.unit || '') + '" placeholder="portie">' +
-      '<label for="fu">De waarden hieronder zijn per</label><select id="fu"><option value="100">100 gram of ml</option><option value="portie">1 stuk of portie (vul het gewicht hierboven in)</option></select>' +
       '<label for="fc">Barcode (optioneel)</label><input id="fc" inputmode="numeric" value="' + esc(f && f.code || '') + '">' +
+      '<h2 style="margin-top:16px">Voedingswaarden</h2><label for="fu">De waarden die ik invul zijn per:</label><select id="fu"><option value="100">100 gram of ml</option><option value="portie">1 stuk of portie (vul hierboven het gewicht in gram in)</option></select>' +
+      '<div class="msg" id="fsum" style="margin-top:10px"></div>' +
       '<div class="two">' + NUT.map(function (n) { return '<div><label for="n_' + n.k + '">' + n.n + ' (' + n.u + ')</label><input id="n_' + n.k + '" type="number" inputmode="decimal" step="any" value="' + (p[n.k] != null && p[n.k] !== '' ? p[n.k] : '') + '"></div>'; }).join('') + '</div>' +
-      '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="foodsave" data-id="' + (f ? f.id : '') + '">Opslaan</button>' + (f ? '<button class="btn bad" data-a="fooddel" data-id="' + f.id + '">Verwijder</button>' : '') + '</div>';
-    openSheet(h);
+      '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="foodsave" data-id="' + (f && f.id || '') + '">Opslaan</button>' + (f && f.id ? '<button class="btn bad" data-a="fooddel" data-id="' + f.id + '">Verwijder</button>' : '') + '</div>';
+    openSheet(h); fsum();
+  }
+
+  function fsum() {
+    var el = $('fsum'); if (!el) return;
+    var k = num($('n_kcal').value), pg = num($('fp').value), per = $('fu').value, un = ($('fq').value || 'portie').trim();
+    var k100 = per === 'portie' ? (pg > 0 ? k * 100 / pg : 0) : k;
+    var t = per === 'portie' && !(pg > 0) ? 'Vul bovenaan het gewicht van 1 ' + un + ' in gram in, anders kan ik niet omrekenen.' : 'Opgeslagen als ' + fmt(k100, 1) + ' kcal per 100 g' + (pg > 0 ? ', dus 1 ' + un + ' (' + fmt(pg) + ' g) = ' + fmt(k100 * pg / 100, 1) + ' kcal.' : '. Geef bovenaan het gewicht van 1 stuk of portie op als je per ' + un + ' wilt loggen.');
+    el.textContent = t;
   }
   function saveFood(id) {
     var name = $('fn').value.trim(); if (!name) { toast('Geef het product een naam'); return; }
@@ -639,15 +650,22 @@
 
   /* ---------- Open Food Facts ---------- */
   function offToFood(p) {
-    var n = p.nutriments || {}, g = function (k, mult) { return (n[k + '_100g'] != null ? +n[k + '_100g'] : 0) * (mult || 1); };
-    var kcal = n['energy-kcal_100g'] != null ? +n['energy-kcal_100g'] : (n['energy_100g'] ? n['energy_100g'] / 4.184 : 0);
-    var salt = n.salt_100g != null ? +n.salt_100g : g('sodium') * 2.5;
-    return {
+    var n = p.nutriments || {}, sq = +p.serving_quantity || 0, perServ = false;
+    var g = function (k, mult) {
+      if (n[k + '_100g'] != null) return +n[k + '_100g'] * (mult || 1);
+      if (n[k + '_serving'] != null) { if (sq > 0) return +n[k + '_serving'] * 100 / sq * (mult || 1); perServ = true; return +n[k + '_serving'] * 100 * (mult || 1); }
+      return 0;
+    };
+    var kcal = n['energy-kcal_100g'] != null ? +n['energy-kcal_100g'] : (n['energy_100g'] ? n['energy_100g'] / 4.184 : g('energy-kcal'));
+    var salt = g('salt') || g('sodium') * 2.5;
+    var res = {
       id: uid(), name: p.product_name_nl || p.product_name || 'Onbekend product', brand: (p.brands || '').split(',')[0], code: p.code || '',
       portion: +p.serving_quantity || 0, off: true,
       p: { kcal: kcal, prot: g('proteins'), carb: g('carbohydrates'), fat: g('fat'), sugar: g('sugars'), fiber: g('fiber'), satfat: g('saturated-fat'), salt: salt,
         ca: g('calcium', 1000), fe: g('iron', 1000), mg: g('magnesium', 1000), k: g('potassium', 1000), zn: g('zinc', 1000), vitc: g('vitamin-c', 1000), vitd: g('vitamin-d', 1e6), b12: g('vitamin-b12', 1e6), vita: g('vitamin-a', 1e6), folate: g('vitamin-b9', 1e6), p: g('phosphorus', 1000), cu: g('copper', 1000), se: g('selenium', 1e6), id: g('iodine', 1e6), vite: g('vitamin-e', 1000), vitk: g('vitamin-k', 1e6), b1: g('vitamin-b1', 1000), b2: g('vitamin-b2', 1000), b3: g('vitamin-pp', 1000), b6: g('vitamin-b6', 1000) }
     };
+    if (perServ) { res.portion = 1; res.unit = 'portie'; res.each = true; }
+    return res;
   }
   var OFF_FIELDS = 'code,product_name,product_name_nl,brands,nutriments,serving_quantity';
   function offLookup(code) {
@@ -839,7 +857,7 @@
         if (amountCtx.entry) { amountCtx.entry.g = g; amountCtx.entry.meal = $('meal').value; }
         else {
           var fd = amountCtx.f;
-          D.e.push({ id: uid(), meal: $('meal').value, name: fd.name, g: g, portion: fd.portion || 0, unit: fd.unit || '', supp: !!fd.supp, p: JSON.parse(JSON.stringify(fd.p)) });
+          D.e.push({ id: uid(), meal: $('meal').value, name: fd.name, g: g, portion: fd.portion || 0, unit: fd.unit || '', supp: !!fd.supp, each: !!fd.each, p: JSON.parse(JSON.stringify(fd.p)) });
           S.recent = [fd.id].concat(S.recent.filter(function (x) { return x !== fd.id; })).slice(0, 20);
         }
         save(); closeSheet(); toast('Toegevoegd'); break;
@@ -854,6 +872,8 @@
         D.e.push({ id: uid(), meal: curMeal, name: $('qn').value || 'Snel toegevoegd', g: 100, p: { kcal: num($('qk').value), prot: num($('qp').value), carb: num($('qc').value), fat: num($('qf').value) } });
         save(); closeSheet(); break;
       case 'newsupp': suppForm(null); break;
+      case 'fixsupp': suppForm(S.foods.filter(function (x) { return x.id === b.dataset.id; })[0]); break;
+      case 'fixfood': foodForm(S.foods.filter(function (x) { return x.id === b.dataset.id; })[0]); break;
       case 'suppsave': saveSupp(b.dataset.id); break;
       case 'newfood': afterFood = null; foodForm(null); break;
       case 'editfood': var ef = S.foods.filter(function (x) { return x.id === b.dataset.id; })[0]; if (ef && ef.r) { rec = null; recipeSheet(ef); } else if (ef && ef.supp) suppForm(ef); else foodForm(ef); break;
@@ -908,14 +928,25 @@
     var q = $('q').value.trim(), list = q ? search(q) : S.recent.map(findFood).filter(Boolean);
     $('results').innerHTML = list.map(function (f) { return '<button class="hit" data-a="recpick" data-id="' + f.id + '"><b>' + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g</small></button>'; }).join('') || '<div class="muted">Typ om te zoeken.</div>';
   }
+  sheet.addEventListener('change', function (e) { if (e.target.id === 'fu') fsum(); });
   sheet.addEventListener('input', function (e) {
+    if (/^(n_|fp$|fq$)/.test(e.target.id)) fsum();
     if ((e.target.id === 'tt' || e.target.id === 'tm') && !trTouched) $('tk').value = estKcal($('tt').value, num($('tm').value));
     if (e.target.id === 'tk') trTouched = true;
     if (e.target.id === 'q' && $('results') && !e.target.oninput) results(); if (e.target.id === 'amt') amtPreview(); if (e.target.id === 'amp' && amountCtx && amountCtx.por) { $('amt').value = r(num(e.target.value) * amountCtx.por, 1); amtPreview(true); } });
 
   /* start */
   setTimeout(loadNevo, 300); setTimeout(loadUsda, 900);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  var hadSW = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      reg.update().catch(function () {});
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) reg.update().catch(function () {}); });
+    }).catch(function () {});
+    navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadSW && !window.__reloaded) { window.__reloaded = true; location.reload(); } });
+  }
+  document.title = 'Bordje';
+  (function () { var h = document.getElementById('title'); if (h) h.innerHTML = 'Bordje <small style="font-size:12px;font-weight:600;opacity:.7;margin-left:6px">v' + VER + '</small>'; })();
   render();
   if (!S.profile && !Object.keys(S.log).length) { setTimeout(calcSheet, 300); }
 })();
