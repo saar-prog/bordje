@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.5.0';
+  var VER = '1.5.1';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -632,7 +632,6 @@
     if (reader) return reader;
     var Z = window.ZXing, hints = new Map();
     hints.set(Z.DecodeHintType.TRY_HARDER, true);
-    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E]);
     reader = new Z.MultiFormatReader(); reader.setHints(hints); return reader;
   }
   function decode(c, alt) {
@@ -644,31 +643,84 @@
     } catch (e) { return null; }
   }
   function scanSheet() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) { toast('Camera werkt hier niet. Zoek op naam.'); return; }
-    openSheet(head('Scan barcode') + '<video id="video" playsinline muted></video><div class="msg" id="scanmsg">Houd de barcode in beeld, ongeveer 15 cm afstand.</div><div class="muted">Of typ het nummer:</div><div class="row"><input id="codein" inputmode="numeric" placeholder="8710398506251"><button class="btn" data-a="codego">Zoek</button></div>');
-    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+    var live = navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext;
+    openSheet(head('Scan barcode') +
+      (live ? '<div class="scanwrap"><video id="video" autoplay muted playsinline></video><div class="aim"></div></div>' : '') +
+      '<div class="msg" id="scanmsg">' + (live ? 'Houd de barcode binnen het oranje kader, 10 tot 20 cm van de camera, met goed licht. Wacht even tot hij scherp is.' : 'Live scannen werkt hier niet. Maak een foto van de barcode.') + '</div>' +
+      '<label class="btn alt full" style="display:block;text-align:center;margin:10px 0" for="photo">📸 Foto van de barcode maken of kiezen</label><input id="photo" type="file" accept="image/*" hidden>' +
+      '<div class="muted">Lukt het niet? Typ het nummer onder de streepjes:</div><div class="row"><input id="codein" inputmode="numeric" placeholder="bijv. 8710398506251"><button class="btn" data-a="codego">Zoek</button></div>');
+    $('photo').addEventListener('change', function () { photoScan(this.files && this.files[0]); });
+    if (!live) return;
+    var v = $('video'); v.muted = true; v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
       .then(function (s) {
         if (sheet.hidden) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
-        stream = s; var v = $('video'); v.srcObject = s; var p = v.play(); if (p && p.catch) p.catch(function () {}); tick();
+        stream = s; tries = 0; v.srcObject = s;
+        try { var tr = s.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {}; var adv = {}; if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) adv.focusMode = 'continuous'; if (Object.keys(adv).length) tr.applyConstraints({ advanced: [adv] }).catch(function () {}); } catch (e) {}
+        var p = v.play(); if (p && p.catch) p.catch(function () { var m = $('scanmsg'); if (m) m.textContent = 'Tik op het beeld om de camera te starten.'; v.onclick = function () { v.play(); }; });
+        tick();
       })
-      .catch(function () { var m = $('scanmsg'); if (m) m.textContent = 'Geen toegang tot de camera. Sta de camera toe in Instellingen, of typ het nummer hieronder.'; });
+      .catch(function () { var m = $('scanmsg'); if (m) m.textContent = 'Geen toegang tot de camera. Sta de camera toe (Instellingen, Safari, Camera) of gebruik de foto-knop of typ het nummer.'; });
+  }
+  var tries = 0;
+  function nativeDetect(v) {
+    if (!('BarcodeDetector' in window)) return Promise.resolve(null);
+    try {
+      var d = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+      return d.detect(v).then(function (r) { return r && r.length ? r[0].rawValue : null; }).catch(function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
+  function grab(v, mode) {
+    var vw = v.videoWidth, vh = v.videoHeight;
+    var visW = Math.min(vw, vh * 4 / 3), visH = Math.min(vh, vw * 3 / 4), x0 = (vw - visW) / 2, y0 = (vh - visH) / 2;
+    var sx, sy, cw, ch, maxW;
+    if (mode === 0) { cw = visW * 0.8; ch = visH * 0.6; sx = x0 + visW * 0.1; sy = y0 + visH * 0.2; maxW = 1000; }
+    else if (mode === 1) { cw = visW; ch = visH; sx = x0; sy = y0; maxW = 1400; }
+    else { cw = visW * 0.6; ch = visH * 0.4; sx = x0 + visW * 0.2; sy = y0 + visH * 0.3; maxW = 1600; }
+    var sc = Math.min(1, maxW / cw);
+    canvas.width = Math.round(cw * sc); canvas.height = Math.round(ch * sc);
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(v, sx, sy, cw, ch, 0, 0, canvas.width, canvas.height);
   }
   function tick() {
     timer = setTimeout(function () {
       if (!stream) return;
       var v = $('video');
       if (v && v.readyState >= 2 && v.videoWidth) {
-        var vw = v.videoWidth, vh = v.videoHeight, cw = vw * 0.9, ch = vh * 0.5;
-        canvas.width = cw; canvas.height = ch;
-        canvas.getContext('2d').drawImage(v, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, cw, ch);
-        flip = !flip;
-        var t = decode(canvas, flip);
-        if (t) { stopScan(); offLookup(t); return; }
+        tries++;
+        var m = $('scanmsg'); if (m && tries === 25) m.textContent = 'Nog niets gevonden. Houd het iets verder weg of dichterbij, kantel tegen schittering, of gebruik de foto-knop.';
+        nativeDetect(v).then(function (t) {
+          if (!stream) return;
+          if (!t) { grab(v, tries % 3); flip = !flip; t = decode(canvas, flip); }
+          if (t) { stopScan(); offLookup(t); } else tick();
+        });
+        return;
       }
       tick();
-    }, 150);
+    }, 110);
   }
   function stopScan() { clearTimeout(timer); if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; } }
+  function photoScan(f) {
+    if (!f) return;
+    var m = $('scanmsg'); if (m) m.textContent = 'Bezig met zoeken naar een barcode…';
+    var url = URL.createObjectURL(f), img = new Image();
+    img.onload = function () {
+      setTimeout(function () {
+        var t = null, sizes = [1400, 900, 2000];
+        for (var i = 0; i < sizes.length && !t; i++) for (var rot = 0; rot < 2 && !t; rot++) {
+          var c = document.createElement('canvas'), w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, sizes[i] / Math.max(w, h)), dw = Math.round(w * k), dh = Math.round(h * k);
+          c.width = rot ? dh : dw; c.height = rot ? dw : dh;
+          var cx = c.getContext('2d', { willReadFrequently: true });
+          if (rot) { cx.translate(dh, 0); cx.rotate(Math.PI / 2); }
+          cx.drawImage(img, 0, 0, dw, dh);
+          t = decode(c, false) || decode(c, true);
+        }
+        URL.revokeObjectURL(url);
+        if (t) { stopScan(); offLookup(t); } else if (m) m.textContent = 'Geen barcode gevonden. Maak een scherpe foto van dichtbij, recht van voren, zonder schittering. Of typ het nummer.';
+      }, 30);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); if (m) m.textContent = 'Deze foto kon niet geopend worden.'; };
+    img.src = url;
+  }
 
   /* ---------- back-up ---------- */
   function download(name, text, type) {

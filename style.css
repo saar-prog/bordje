@@ -58,3 +58,6 @@ input,select,textarea{width:100%;padding:11px 12px;border-radius:10px;border:1px
 svg.chart{width:100%;height:auto;display:block}
 .tip li{margin:4px 0}
 video{width:100%;border-radius:12px;background:#000}
+.scanwrap{position:relative;border-radius:12px;overflow:hidden;background:#000}
+.scanwrap video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}
+.aim{position:absolute;left:10%;right:10%;top:20%;bottom:20%;border:3px solid #f4a300;border-radius:12px;pointer-events:none;box-shadow:0 0 0 999px rgba(0,0,0,.25)}
