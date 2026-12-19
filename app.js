@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.5.2';
+  var VER = '1.6.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -22,11 +22,21 @@
     { k: 'mg', n: 'Magnesium', u: 'mg', g: 'Mineralen', d: 0 },
     { k: 'k', n: 'Kalium', u: 'mg', g: 'Mineralen', d: 0 },
     { k: 'zn', n: 'Zink', u: 'mg', g: 'Mineralen', d: 1 },
+    { k: 'p', n: 'Fosfor', u: 'mg', g: 'Mineralen', d: 0 },
+    { k: 'cu', n: 'Koper', u: 'mg', g: 'Mineralen', d: 2 },
+    { k: 'se', n: 'Seleen', u: 'µg', g: 'Mineralen', d: 0 },
+    { k: 'id', n: 'Jodium', u: 'µg', g: 'Mineralen', d: 0 },
     { k: 'vitc', n: 'Vitamine C', u: 'mg', g: 'Vitamines', d: 0 },
     { k: 'vitd', n: 'Vitamine D', u: 'µg', g: 'Vitamines', d: 1 },
     { k: 'b12', n: 'Vitamine B12', u: 'µg', g: 'Vitamines', d: 1 },
     { k: 'vita', n: 'Vitamine A', u: 'µg', g: 'Vitamines', d: 0 },
-    { k: 'folate', n: 'Foliumzuur', u: 'µg', g: 'Vitamines', d: 0 }
+    { k: 'folate', n: 'Foliumzuur (B11)', u: 'µg', g: 'Vitamines', d: 0 },
+    { k: 'vite', n: 'Vitamine E', u: 'mg', g: 'Vitamines', d: 1 },
+    { k: 'vitk', n: 'Vitamine K', u: 'µg', g: 'Vitamines', d: 0 },
+    { k: 'b1', n: 'Vitamine B1', u: 'mg', g: 'Vitamines', d: 2 },
+    { k: 'b2', n: 'Vitamine B2', u: 'mg', g: 'Vitamines', d: 2 },
+    { k: 'b3', n: 'Vitamine B3', u: 'mg', g: 'Vitamines', d: 1 },
+    { k: 'b6', n: 'Vitamine B6', u: 'mg', g: 'Vitamines', d: 2 }
   ];
   var NBY = {}; NUT.forEach(function (n) { NBY[n.k] = n; });
   var MEALS = [['ontbijt', 'Ontbijt'], ['lunch', 'Lunch'], ['diner', 'Diner'], ['tussen', 'Tussendoor']];
@@ -41,6 +51,8 @@
     d.targets = d.targets || defaultTargets('v', 'onderhoud', 2000, 70, 35);
     d.weights = d.weights || {};  /* datum -> kg */
     d.waist = d.waist || {};
+    var dt = defaultTargets('v', 'onderhoud', d.targets.kcal || 2000, 70, 35);
+    Object.keys(dt).forEach(function (k) { if (d.targets[k] == null) d.targets[k] = dt[k]; });
     d.fast = d.fast || null;
     d.recent = d.recent || [];
     d.goals = d.goals || { steps: 8000, sleep: 8 };
@@ -85,7 +97,8 @@
       ca: (age >= 70 || (!m && age >= 50)) ? 1200 : 1000,
       fe: m ? 11 : (age >= 50 ? 9 : 15),
       mg: m ? 350 : 300, k: 3500, zn: m ? 11 : 8, vitc: 75,
-      vitd: age >= 70 ? 20 : 10, b12: 4, vita: m ? 750 : 600, folate: 300
+      vitd: age >= 70 ? 20 : 10, b12: 4, vita: m ? 750 : 600, folate: 300,
+      p: 550, cu: m ? 1.6 : 1.3, se: 70, id: 150, vite: m ? 13 : 11, vitk: 70, b1: 1.1, b2: m ? 1.6 : 1.3, b3: m ? 16 : 14, b6: m ? 1.7 : 1.6
     };
   }
   function pct(k, v) { var t = S.targets[k]; return t ? v / t : 0; }
@@ -129,12 +142,12 @@
     if (window.BORDJE_NEVO_ROWS || document.getElementById('nevojs')) return;
     var sc = document.createElement('script'); sc.id = 'nevojs'; sc.src = 'nevo.js';
     sc.onload = function () {
-      var K = ['kcal', 'prot', 'carb', 'fat', 'sugar', 'fiber', 'satfat', 'sodium', 'ca', 'fe', 'mg', 'k', 'zn', 'vitc', 'vitd', 'b12', 'vita', 'folate'];
+      var K = ['kcal', 'prot', 'carb', 'fat', 'sugar', 'fiber', 'satfat', 'sodium', 'ca', 'fe', 'mg', 'k', 'zn', 'vitc', 'vitd', 'b12', 'vita', 'folate', 'p', 'cu', 'se', 'id', 'vite', 'vitk', 'b1', 'b2', 'b3', 'b6'];
       nevoFoods = window.BORDJE_NEVO_ROWS.map(function (r, i) {
         var p = {}; for (var j = 0; j < K.length; j++) p[K[j]] = r[2 + j];
         p.salt = Math.round(p.sodium * 2.5) / 1000; delete p.sodium;
         var pf = portFor(r[0]);
-        return { id: 'n' + i, name: r[0], portion: pf ? pf[1] : 0, unit: pf ? pf[2] : '', p: p, builtin: true, nevo: true, n: norm(r[0] + ' ' + (r[20] || '')) };
+        return { id: 'n' + i, name: r[0], portion: pf ? pf[1] : 0, unit: pf ? pf[2] : '', p: p, builtin: true, nevo: true, n: norm(r[0] + ' ' + (r[30] || '')) };
       });
       window.BORDJE_NEVO_ROWS = null;
       var q = $('q'); if (q && !sheet.hidden && $('results') && q.value && !q.oninput) results();
@@ -145,7 +158,7 @@
     if (window.BORDJE_USDA_ROWS || document.getElementById('usdajs')) return;
     var sc = document.createElement('script'); sc.id = 'usdajs'; sc.src = 'usda.js';
     sc.onload = function () {
-      var K = ['kcal', 'prot', 'carb', 'fat', 'sugar', 'fiber', 'satfat', 'sodium', 'ca', 'fe', 'mg', 'k', 'zn', 'vitc', 'vitd', 'b12', 'vita', 'folate'];
+      var K = ['kcal', 'prot', 'carb', 'fat', 'sugar', 'fiber', 'satfat', 'sodium', 'ca', 'fe', 'mg', 'k', 'zn', 'vitc', 'vitd', 'b12', 'vita', 'folate', 'p', 'cu', 'se', 'id', 'vite', 'vitk', 'b1', 'b2', 'b3', 'b6'];
       usdaFoods = window.BORDJE_USDA_ROWS.map(function (r, i) {
         var p = {}; for (var j = 0; j < K.length; j++) p[K[j]] = r[2 + j];
         p.salt = Math.round(p.sodium * 2.5) / 1000; delete p.sodium;
@@ -276,6 +289,16 @@
   }
   var trTouched = false;
 
+
+  function microLine(p, mult, max) {
+    var list = NUT.filter(function (n) { return n.g === 'Mineralen' || n.g === 'Vitamines'; })
+      .map(function (n) { return { n: n, v: (p[n.k] || 0) * mult }; })
+      .filter(function (x) { return x.v > 0 && S.targets[x.n.k]; })
+      .map(function (x) { x.pc = x.v / S.targets[x.n.k]; return x; })
+      .sort(function (a, b) { return b.pc - a.pc; }).slice(0, max || 4);
+    return list.map(function (x) { return x.n.n.replace('Vitamine ', 'vit. ') + ' ' + fmt(x.v, x.n.d) + ' ' + x.n.u + ' (' + Math.round(x.pc * 100) + '%)'; }).join(' · ');
+  }
+
   /* ---------- schermen ---------- */
   var tab = 'dag';
   var range = 14;
@@ -313,7 +336,7 @@
       var kc = es.reduce(function (a, e) { return a + (e.p.kcal || 0) * e.g / 100; }, 0);
       h += '<div class="card meal"><div class="row sp"><h3>' + m[1] + '</h3><span class="muted">' + (es.length ? fmt(kc) + ' kcal' : '') + '</span></div>';
       es.forEach(function (e) {
-        h += '<button class="entry" data-a="edit" data-id="' + e.id + '"><span>' + esc(e.name) + '<small>' + (e.portion ? fmt(e.g / e.portion, 1) + ' × ' + esc(unitOf(e)) + ' · ' : '') + fmt(e.g) + ' g</small></span><b>' + fmt((e.p.kcal || 0) * e.g / 100) + '</b></button>';
+        h += '<button class="entry" data-a="edit" data-id="' + e.id + '"><span>' + esc(e.name) + '<small>' + (e.supp ? fmt(e.g, 2) + ' × ' + esc(e.unit || 'tablet') : (e.portion ? fmt(e.g / e.portion, 1) + ' × ' + esc(unitOf(e)) + ' · ' : '') + fmt(e.g) + ' g') + (e.supp ? ' · ' + esc(microLine(e.p, e.g / 100, 3)) : '') + '</small></span><b>' + (e.supp ? '💊' : fmt((e.p.kcal || 0) * e.g / 100)) + '</b></button>';
       });
       h += '<button class="btn alt sm full" style="margin-top:8px" data-a="add" data-meal="' + m[0] + '">+ Toevoegen</button></div>';
     });
@@ -406,11 +429,11 @@
 
   /* eigen producten en recepten */
   function renderOwn() {
-    var h = '<div class="row"><button class="btn grow" data-a="newfood">+ Eigen product</button><button class="btn grow acc" data-a="newrecipe">+ Recept</button></div><div style="height:14px"></div>';
+    var h = '<div class="row"><button class="btn grow" data-a="newfood">+ Eigen product</button><button class="btn grow acc" data-a="newrecipe">+ Recept</button></div><button class="btn alt full" style="margin-top:8px" data-a="newsupp">💊 + Supplement (vitaminepil)</button><div style="height:14px"></div>';
     var mine = S.foods.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'nl'); });
     if (!mine.length) h += '<div class="card muted">Nog niets eigen. Voeg een product toe met de waarden van het etiket, of maak een recept van losse ingrediënten. Gescande producten worden hier ook bewaard.</div>';
     mine.forEach(function (f) {
-      h += '<button class="hit" data-a="editfood" data-id="' + f.id + '"><b>' + (f.r ? '🍲 ' : '') + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g' + (f.brand ? ' · ' + esc(f.brand) : '') + '</small></button>';
+      h += '<button class="hit" data-a="editfood" data-id="' + f.id + '"><b>' + (f.r ? '🍲 ' : f.supp ? '💊 ' : '') + esc(f.name) + '</b><small>' + (f.supp ? '1 ' + esc(unitOf(f)) + ': ' + esc(microLine(f.p, 0.01, 6)) : fmt(f.p.kcal) + ' kcal per 100 g') + (f.brand ? ' · ' + esc(f.brand) : '') + '</small></button>';
     });
     view.innerHTML = h;
   }
@@ -456,7 +479,7 @@
       '<div class="chips">' + MEALS.map(function (m) { return '<button class="chip' + (m[0] === curMeal ? ' on' : '') + '" data-a="setmeal" data-v="' + m[0] + '">' + m[1] + '</button>'; }).join('') + '</div>' +
       '<input id="q" type="search" placeholder="Zoek een product" value="' + esc(q) + '" autocomplete="off">' +
       '<div class="row" style="margin:10px 0"><button class="btn grow" data-a="scan">📷 Scan barcode</button><button class="btn alt grow" data-a="online">Zoek online</button></div>' +
-      '<div class="row" style="margin-bottom:12px"><button class="btn alt sm grow" data-a="quick">Snel calorieën</button><button class="btn alt sm grow" data-a="newfood">Eigen product</button><button class="btn alt sm grow" data-a="newrecipe">Recept</button></div>' +
+      '<div class="row" style="margin-bottom:12px"><button class="btn alt sm grow" data-a="quick">Snel calorieën</button><button class="btn alt sm grow" data-a="newfood">Eigen product</button><button class="btn alt sm grow" data-a="newrecipe">Recept</button><button class="btn alt sm grow" data-a="newsupp">💊 Supplement</button></div>' +
       '<div id="results"></div>';
     openSheet(h);
     results();
@@ -469,30 +492,37 @@
     var el = $('results');
     if (!list.length) { el.innerHTML = '<div class="muted">' + (q ? 'Niks gevonden. Probeer "Zoek online", scan de barcode of maak een eigen product.' : 'Typ om te zoeken. Hier verschijnen straks je recente producten.') + '</div>'; return; }
     el.innerHTML = (q ? '' : '<div class="muted" style="margin-bottom:6px">Recent</div>') + list.map(function (f) {
-      return '<button class="hit" data-a="pick" data-id="' + f.id + '"><b>' + (f.r ? '🍲 ' : '') + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g' + (f.portion ? ' · 1 ' + esc(unitOf(f)) + ' = ' + fmt(f.portion) + ' g = ' + fmt(f.p.kcal * f.portion / 100) + ' kcal' : '') + (f.brand ? ' · ' + esc(f.brand) : '') + (f.usda ? ' · USDA' : f.nevo ? ' · NEVO' : f.builtin ? ' · startlijst' : '') + '</small></button>';
+      return '<button class="hit" data-a="pick" data-id="' + f.id + '"><b>' + (f.r ? '🍲 ' : '') + esc(f.name) + '</b><small>' + (f.supp ? '1 ' + esc(unitOf(f)) + ': ' + esc(microLine(f.p, 0.01, 4)) : fmt(f.p.kcal) + ' kcal per 100 g') + (f.portion && !f.supp ? ' · 1 ' + esc(unitOf(f)) + ' = ' + fmt(f.portion) + ' g = ' + fmt(f.p.kcal * f.portion / 100) + ' kcal' : '') + (f.brand ? ' · ' + esc(f.brand) : '') + (f.usda ? ' · USDA' : f.nevo ? ' · NEVO' : f.builtin ? ' · startlijst' : '') + '</small></button>';
     }).join('');
   }
   var amountCtx = null;
   function amountSheet(f, entry) {
-    amountCtx = { f: f, entry: entry };
+    amountCtx = { f: f, entry: entry, supp: !!((entry || f).supp) };
     var por = entry ? entry.portion : f.portion, unit = unitOf(entry || f);
     amountCtx.por = por || 0;
     var g = entry ? entry.g : (por || 100);
-    var h = head(esc(entry ? entry.name : f.name)) +
-      '<div class="two"><div><label for="amt">Gram of ml</label><input id="amt" type="number" inputmode="decimal" value="' + g + '" min="0" step="any"></div>' +
-      (por ? '<div><label for="amp">Aantal ' + esc(unit) + ' (à ' + fmt(por) + ' g)</label><input id="amp" type="number" inputmode="decimal" value="' + r(g / por, 2) + '" min="0" step="any"></div>' : '') + '</div>' +
-      '<div class="chips">' + [50, 100, 150, 200, 250].map(function (n) { return '<button class="chip" data-a="amtset" data-v="' + n + '">' + n + '</button>'; }).join('') + (por ? [0.5, 1, 1.5, 2].map(function (x) { return '<button class="chip" data-a="amtset" data-v="' + r(por * x, 1) + '">' + (x === 0.5 ? '½' : x === 1.5 ? '1½' : x) + ' × ' + esc(unit) + '</button>'; }).join('') : '') + '</div>' +
+    var block;
+    if (amountCtx.supp) {
+      block = '<label for="amt">Aantal ' + esc(unit) + '</label><input id="amt" type="number" inputmode="decimal" value="' + g + '" min="0" step="any"><div class="chips">' + [1, 2, 3, 4].map(function (n) { return '<button class="chip" data-a="amtset" data-v="' + n + '">' + n + '</button>'; }).join('') + '</div>';
+    } else {
+      block = '<div class="two"><div><label for="amt">Gram of ml</label><input id="amt" type="number" inputmode="decimal" value="' + g + '" min="0" step="any"></div>' +
+        (por ? '<div><label for="amp">Aantal ' + esc(unit) + ' (à ' + fmt(por) + ' g)</label><input id="amp" type="number" inputmode="decimal" value="' + r(g / por, 2) + '" min="0" step="any"></div>' : '') + '</div>' +
+        '<div class="chips">' + [50, 100, 150, 200, 250].map(function (n) { return '<button class="chip" data-a="amtset" data-v="' + n + '">' + n + '</button>'; }).join('') + (por ? [0.5, 1, 1.5, 2].map(function (x) { return '<button class="chip" data-a="amtset" data-v="' + r(por * x, 1) + '">' + (x === 0.5 ? '½' : x === 1.5 ? '1½' : x) + ' × ' + esc(unit) + '</button>'; }).join('') : '') + '</div>';
+    }
+    var h = head(esc(entry ? entry.name : f.name)) + block +
       '<div class="card" id="amtprev"></div>' +
       (entry ? '' : '<label for="meal">Maaltijd</label>') + '<select id="meal"' + (entry ? '' : '') + '>' + MEALS.map(function (m) { return '<option value="' + m[0] + '"' + (m[0] === (entry ? entry.meal : curMeal) ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>' +
       '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="amtsave">' + (entry ? 'Opslaan' : 'Toevoegen') + '</button>' + (entry ? '<button class="btn bad" data-a="amtdel">Verwijder</button>' : '') + '</div>';
     openSheet(h);
     amtPreview();
   }
-  function amtPreview() {
-    var g = num($('amt').value), p = (amountCtx.entry || amountCtx.f).p;
-    var html = '<div class="row sp"><b>' + fmt(p.kcal * g / 100) + ' kcal</b><span class="muted">E ' + fmt(p.prot * g / 100, 1) + ' · K ' + fmt(p.carb * g / 100, 1) + ' · V ' + fmt(p.fat * g / 100, 1) + ' g</span></div>';
-    if ($('amp') && amountCtx.por) $('amp').value = r(g / amountCtx.por, 2);
-    $('amtprev').innerHTML = html;
+  function amtPreview(fromAmp) {
+    var g = num($('amt').value), p = (amountCtx.entry || amountCtx.f).p, supp = amountCtx.supp;
+    if (!fromAmp && $('amp') && amountCtx.por) $('amp').value = r(g / amountCtx.por, 2);
+    var html = supp ? '' : '<div class="row sp"><b>' + fmt(p.kcal * g / 100) + ' kcal</b><span class="muted">E ' + fmt(p.prot * g / 100, 1) + ' · K ' + fmt(p.carb * g / 100, 1) + ' · V ' + fmt(p.fat * g / 100, 1) + ' g</span></div>';
+    var ml = microLine(p, g / 100, supp ? 10 : 4);
+    if (ml) html += '<div class="muted" style="margin-top:6px">' + (supp ? 'Levert: ' : 'Bevat o.a.: ') + ml + '</div>';
+    $('amtprev').innerHTML = html || '<div class="muted">Geen waarden ingevuld.</div>';
   }
 
   function foodForm(f) {
@@ -520,6 +550,26 @@
     if (afterFood) { var cb = afterFood; afterFood = null; cb(f); } else closeSheet();
   }
   var afterFood = null;
+
+
+  function suppForm(f) {
+    var p = f ? f.p : {}, micro = NUT.filter(function (n) { return n.g === 'Mineralen' || n.g === 'Vitamines'; });
+    openSheet(head(f ? 'Supplement aanpassen' : 'Supplement') +
+      '<div class="msg">Vul de hoeveelheden in <b>per 1 tablet</b> (of capsule, druppel, schepje), zoals op het etiket. Je hoeft het gewicht niet te weten. Laat leeg wat er niet in zit.</div>' +
+      '<label for="sn">Naam</label><input id="sn" value="' + esc(f ? f.name : '') + '" placeholder="bijv. Multivitamine">' +
+      '<div class="two"><div><label for="sb">Merk (optioneel)</label><input id="sb" value="' + esc(f && f.brand || '') + '"></div><div><label for="su">Eenheid</label><input id="su" value="' + esc(f && f.unit || 'tablet') + '" placeholder="tablet"></div></div>' +
+      '<h2 style="margin-top:14px">Per 1 ' + esc(f && f.unit || 'tablet') + '</h2><div class="two">' +
+      micro.map(function (n) { var v = p[n.k] ? r(p[n.k] / 100, 4) : ''; return '<div><label for="s_' + n.k + '">' + n.n + ' (' + n.u + ')</label><input id="s_' + n.k + '" type="number" inputmode="decimal" step="any" value="' + v + '"></div>'; }).join('') + '</div>' +
+      '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="suppsave" data-id="' + (f ? f.id : '') + '">Opslaan</button>' + (f ? '<button class="btn bad" data-a="fooddel" data-id="' + f.id + '">Verwijder</button>' : '') + '</div>');
+  }
+  function saveSupp(id) {
+    var name = $('sn').value.trim(); if (!name) { toast('Geef het supplement een naam'); return; }
+    var p = {}; NUT.forEach(function (n) { var el = $('s_' + n.k); p[n.k] = el ? num(el.value) * 100 : 0; });
+    var f = id ? S.foods.filter(function (x) { return x.id === id; })[0] : null;
+    if (!f) { f = { id: uid() }; S.foods.push(f); }
+    f.name = name; f.brand = $('sb').value.trim(); f.unit = $('su').value.trim() || 'tablet'; f.portion = 1; f.supp = true; f.p = p;
+    save(); toast('Opgeslagen'); closeSheet();
+  }
 
   /* recepten */
   var rec = null;
@@ -596,7 +646,7 @@
       id: uid(), name: p.product_name_nl || p.product_name || 'Onbekend product', brand: (p.brands || '').split(',')[0], code: p.code || '',
       portion: +p.serving_quantity || 0, off: true,
       p: { kcal: kcal, prot: g('proteins'), carb: g('carbohydrates'), fat: g('fat'), sugar: g('sugars'), fiber: g('fiber'), satfat: g('saturated-fat'), salt: salt,
-        ca: g('calcium', 1000), fe: g('iron', 1000), mg: g('magnesium', 1000), k: g('potassium', 1000), zn: g('zinc', 1000), vitc: g('vitamin-c', 1000), vitd: g('vitamin-d', 1e6), b12: g('vitamin-b12', 1e6), vita: g('vitamin-a', 1e6), folate: g('vitamin-b9', 1e6) }
+        ca: g('calcium', 1000), fe: g('iron', 1000), mg: g('magnesium', 1000), k: g('potassium', 1000), zn: g('zinc', 1000), vitc: g('vitamin-c', 1000), vitd: g('vitamin-d', 1e6), b12: g('vitamin-b12', 1e6), vita: g('vitamin-a', 1e6), folate: g('vitamin-b9', 1e6), p: g('phosphorus', 1000), cu: g('copper', 1000), se: g('selenium', 1e6), id: g('iodine', 1e6), vite: g('vitamin-e', 1000), vitk: g('vitamin-k', 1e6), b1: g('vitamin-b1', 1000), b2: g('vitamin-b2', 1000), b3: g('vitamin-pp', 1000), b6: g('vitamin-b6', 1000) }
     };
   }
   var OFF_FIELDS = 'code,product_name,product_name_nl,brands,nutriments,serving_quantity';
@@ -789,7 +839,7 @@
         if (amountCtx.entry) { amountCtx.entry.g = g; amountCtx.entry.meal = $('meal').value; }
         else {
           var fd = amountCtx.f;
-          D.e.push({ id: uid(), meal: $('meal').value, name: fd.name, g: g, portion: fd.portion || 0, unit: fd.unit || '', p: JSON.parse(JSON.stringify(fd.p)) });
+          D.e.push({ id: uid(), meal: $('meal').value, name: fd.name, g: g, portion: fd.portion || 0, unit: fd.unit || '', supp: !!fd.supp, p: JSON.parse(JSON.stringify(fd.p)) });
           S.recent = [fd.id].concat(S.recent.filter(function (x) { return x !== fd.id; })).slice(0, 20);
         }
         save(); closeSheet(); toast('Toegevoegd'); break;
@@ -803,8 +853,10 @@
         D = getDay(day, true);
         D.e.push({ id: uid(), meal: curMeal, name: $('qn').value || 'Snel toegevoegd', g: 100, p: { kcal: num($('qk').value), prot: num($('qp').value), carb: num($('qc').value), fat: num($('qf').value) } });
         save(); closeSheet(); break;
+      case 'newsupp': suppForm(null); break;
+      case 'suppsave': saveSupp(b.dataset.id); break;
       case 'newfood': afterFood = null; foodForm(null); break;
-      case 'editfood': var ef = S.foods.filter(function (x) { return x.id === b.dataset.id; })[0]; if (ef && ef.r) { rec = null; recipeSheet(ef); } else foodForm(ef); break;
+      case 'editfood': var ef = S.foods.filter(function (x) { return x.id === b.dataset.id; })[0]; if (ef && ef.r) { rec = null; recipeSheet(ef); } else if (ef && ef.supp) suppForm(ef); else foodForm(ef); break;
       case 'foodsave': saveFood(b.dataset.id); break;
       case 'fooddel': if (confirm('Dit product verwijderen? Het dagboek blijft zoals het was.')) { S.foods = S.foods.filter(function (x) { return x.id !== b.dataset.id; }); save(); closeSheet(); } break;
       case 'newrecipe': rec = null; recipeSheet(null); break;
@@ -859,7 +911,7 @@
   sheet.addEventListener('input', function (e) {
     if ((e.target.id === 'tt' || e.target.id === 'tm') && !trTouched) $('tk').value = estKcal($('tt').value, num($('tm').value));
     if (e.target.id === 'tk') trTouched = true;
-    if (e.target.id === 'q' && $('results') && !e.target.oninput) results(); if (e.target.id === 'amt') amtPreview(); if (e.target.id === 'amp' && amountCtx && amountCtx.por) { $('amt').value = r(num(e.target.value) * amountCtx.por, 1); var gp = num($('amt').value), pp = (amountCtx.entry || amountCtx.f).p; $('amtprev').innerHTML = '<div class="row sp"><b>' + fmt(pp.kcal * gp / 100) + ' kcal</b><span class="muted">E ' + fmt(pp.prot * gp / 100, 1) + ' · K ' + fmt(pp.carb * gp / 100, 1) + ' · V ' + fmt(pp.fat * gp / 100, 1) + ' g</span></div>'; } });
+    if (e.target.id === 'q' && $('results') && !e.target.oninput) results(); if (e.target.id === 'amt') amtPreview(); if (e.target.id === 'amp' && amountCtx && amountCtx.por) { $('amt').value = r(num(e.target.value) * amountCtx.por, 1); amtPreview(true); } });
 
   /* start */
   setTimeout(loadNevo, 300); setTimeout(loadUsda, 900);
