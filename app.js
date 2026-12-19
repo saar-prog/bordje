@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.6.4';
+  var VER = '1.6.5';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -138,6 +138,23 @@
   function pcs(n) { return fmt(n, 2) + ' ×'; }
 
   var usdaFoods = [], nevoFoods = [];
+
+  /* oude dagboekregels (van voor v1.6) missen de 10 nieuwe voedingsstoffen: aanvullen uit de bron */
+  var NEWK = ['p', 'cu', 'se', 'id', 'vite', 'vitk', 'b1', 'b2', 'b3', 'b6'];
+  function migrate() {
+    var byName = {}, changed = false;
+    [usdaFoods, nevoFoods, S.foods].forEach(function (src) { src.forEach(function (f) { if (f.name) byName[f.name] = f; }); });
+    Object.keys(S.log).forEach(function (d) {
+      (S.log[d].e || []).forEach(function (e) {
+        if (e.mig === 1 || e.p.p !== undefined) return;
+        var f = byName[e.name];
+        if (!f && !(nevoFoods.length && usdaFoods.length)) return; /* bronnen nog niet geladen: later opnieuw proberen */
+        NEWK.forEach(function (k) { e.p[k] = f && f.p[k] ? f.p[k] : 0; });
+        e.mig = 1; changed = true;
+      });
+    });
+    if (changed) { save(); if (tab === 'dag') renderDay(); }
+  }
   function loadNevo() {
     if (window.BORDJE_NEVO_ROWS || document.getElementById('nevojs')) return;
     var sc = document.createElement('script'); sc.id = 'nevojs'; sc.src = 'nevo.js';
@@ -149,7 +166,7 @@
         var pf = portFor(r[0]);
         return { id: 'n' + i, name: r[0], portion: pf ? pf[1] : 0, unit: pf ? pf[2] : '', p: p, builtin: true, nevo: true, n: norm(r[0] + ' ' + (r[30] || '')) };
       });
-      window.BORDJE_NEVO_ROWS = null;
+      window.BORDJE_NEVO_ROWS = null; migrate();
       var q = $('q'); if (q && !sheet.hidden && $('results') && q.value && !q.oninput) results();
     };
     document.head.appendChild(sc);
@@ -164,7 +181,7 @@
         p.salt = Math.round(p.sodium * 2.5) / 1000; delete p.sodium;
         return { id: 'u' + i, name: r[0], portion: r[1], p: p, builtin: true, usda: true, n: norm(r[0]) };
       });
-      window.BORDJE_USDA_ROWS = null;
+      window.BORDJE_USDA_ROWS = null; migrate();
       var q = $('q'); if (q && !sheet.hidden && $('results') && q.value && !q.oninput) results();
     };
     document.head.appendChild(sc);
