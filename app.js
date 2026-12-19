@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.6.3';
+  var VER = '1.6.4';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -511,7 +511,10 @@
         '<div class="chips">' + [50, 100, 150, 200, 250].map(function (n) { return '<button class="chip" data-a="amtset" data-v="' + n + '">' + n + '</button>'; }).join('') + (por ? [0.5, 1, 1.5, 2].map(function (x) { return '<button class="chip" data-a="amtset" data-v="' + r(por * x, 1) + '">' + (x === 0.5 ? '½' : x === 1.5 ? '1½' : x) + ' × ' + esc(unit) + '</button>'; }).join('') : '') + '</div>';
     }
     var src = entry ? null : f, empty = src && src.off && !NUT.some(function (n) { return n.k !== 'salt' && src.p[n.k] > 0; });
-    if (empty) block = '<div class="msg"><b>Open Food Facts heeft geen voedingswaarden voor dit product.</b> Vul ze zelf in van het etiket, dan wordt het jouw eigen product.</div><div class="row" style="margin-bottom:10px"><button class="btn grow" data-a="fixsupp" data-id="' + f.id + '">💊 Als supplement</button><button class="btn alt grow" data-a="fixfood" data-id="' + f.id + '">Als product</button></div>' + block;
+    if (empty) {
+      openSheet(head(esc(f.name)) + '<div class="msg"><b>Open Food Facts heeft geen voedingswaarden voor dit product.</b> Vul ze zelf in van het etiket, dan wordt het jouw eigen product.</div><div class="row" style="margin-bottom:10px"><button class="btn grow" data-a="fixsupp" data-id="' + f.id + '">💊 Als supplement</button><button class="btn alt grow" data-a="fixfood" data-id="' + f.id + '">Als product</button></div>');
+      return;
+    }
     var h = head(esc(entry ? entry.name : f.name)) + block +
       '<div class="card" id="amtprev"></div>' +
       (entry ? '' : '<label for="meal">Maaltijd</label>') + '<select id="meal"' + (entry ? '' : '') + '>' + MEALS.map(function (m) { return '<option value="' + m[0] + '"' + (m[0] === (entry ? entry.meal : curMeal) ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>' +
@@ -525,7 +528,15 @@
     var html = supp ? '' : '<div class="row sp"><b>' + fmt(p.kcal * g / 100) + ' kcal</b><span class="muted">E ' + fmt(p.prot * g / 100, 1) + ' · K ' + fmt(p.carb * g / 100, 1) + ' · V ' + fmt(p.fat * g / 100, 1) + ' g</span></div>';
     var ml = microLine(p, g / 100, supp ? 10 : 4);
     if (ml) html += '<div class="muted" style="margin-top:6px">' + (supp ? 'Levert: ' : 'Bevat o.a.: ') + ml + '</div>';
-    $('amtprev').innerHTML = html || '<div class="muted">Geen waarden ingevuld.</div>';
+    var open = $('amtall') && $('amtall').open;
+    var all = '<details id="amtall"' + (open ? ' open' : '') + ' style="margin-top:10px"><summary style="font-weight:700;cursor:pointer">Alle voedingsstoffen</summary>' +
+      ['Macro', 'Overig', 'Mineralen', 'Vitamines'].map(function (gr) {
+        return '<div class="muted" style="margin-top:8px"><b>' + gr + '</b></div>' + NUT.filter(function (n) { return n.g === gr; }).map(function (n) {
+          var v = (p[n.k] || 0) * g / 100, t = S.targets[n.k], pc = t ? Math.round(v / t * 100) : 0;
+          return '<div class="nut" style="grid-template-columns:120px 1fr 96px"><span>' + n.n + '</span><div class="bar' + (n.max && pc > 100 ? ' over' : '') + '"><i style="width:' + Math.min(100, pc) + '%"></i></div><span>' + fmt(v, n.d) + ' ' + n.u + (t ? ' · ' + pc + '%' : '') + '</span></div>';
+        }).join('');
+      }).join('') + '</details>';
+    $('amtprev').innerHTML = (html || '<div class="muted">Geen waarden ingevuld.</div>') + all;
   }
 
   function foodForm(f) {
