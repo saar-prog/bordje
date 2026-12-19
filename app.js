@@ -1,0 +1,745 @@
+/* Bordje: voedingsdagboek, alleen lokaal opgeslagen. */
+(function () {
+  'use strict';
+
+  var VER = '1.3.0';
+  var KEY = 'bordje.v1';
+  var $ = function (id) { return document.getElementById(id); };
+  var view = $('view'), sheet = $('sheet');
+
+  /* ---------- voedingsstoffen ---------- */
+  var NUT = [
+    { k: 'kcal', n: 'Energie', u: 'kcal', g: 'Macro', d: 0 },
+    { k: 'prot', n: 'Eiwit', u: 'g', g: 'Macro', d: 0 },
+    { k: 'carb', n: 'Koolhydraten', u: 'g', g: 'Macro', d: 0 },
+    { k: 'fat', n: 'Vet', u: 'g', g: 'Macro', d: 0 },
+    { k: 'fiber', n: 'Vezels', u: 'g', g: 'Overig', d: 0 },
+    { k: 'sugar', n: 'Suikers', u: 'g', g: 'Overig', d: 0, max: 1 },
+    { k: 'satfat', n: 'Verzadigd vet', u: 'g', g: 'Overig', d: 1, max: 1 },
+    { k: 'salt', n: 'Zout', u: 'g', g: 'Overig', d: 1, max: 1 },
+    { k: 'ca', n: 'Calcium', u: 'mg', g: 'Mineralen', d: 0 },
+    { k: 'fe', n: 'IJzer', u: 'mg', g: 'Mineralen', d: 1 },
+    { k: 'mg', n: 'Magnesium', u: 'mg', g: 'Mineralen', d: 0 },
+    { k: 'k', n: 'Kalium', u: 'mg', g: 'Mineralen', d: 0 },
+    { k: 'zn', n: 'Zink', u: 'mg', g: 'Mineralen', d: 1 },
+    { k: 'vitc', n: 'Vitamine C', u: 'mg', g: 'Vitamines', d: 0 },
+    { k: 'vitd', n: 'Vitamine D', u: 'µg', g: 'Vitamines', d: 1 },
+    { k: 'b12', n: 'Vitamine B12', u: 'µg', g: 'Vitamines', d: 1 },
+    { k: 'vita', n: 'Vitamine A', u: 'µg', g: 'Vitamines', d: 0 },
+    { k: 'folate', n: 'Foliumzuur', u: 'µg', g: 'Vitamines', d: 0 }
+  ];
+  var NBY = {}; NUT.forEach(function (n) { NBY[n.k] = n; });
+  var MEALS = [['ontbijt', 'Ontbijt'], ['lunch', 'Lunch'], ['diner', 'Diner'], ['tussen', 'Tussendoor']];
+
+  /* ---------- opslag ---------- */
+  var S = load();
+  function load() {
+    var d = {};
+    try { d = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+    d.log = d.log || {};          /* datum -> {e:[{id,meal,name,g,p}], w:ml} */
+    d.foods = d.foods || [];      /* eigen producten en recepten */
+    d.targets = d.targets || defaultTargets('v', 'onderhoud', 2000, 70, 35);
+    d.weights = d.weights || {};  /* datum -> kg */
+    d.waist = d.waist || {};
+    d.fast = d.fast || null;
+    d.recent = d.recent || [];
+    d.goals = d.goals || { steps: 8000, sleep: 8 };
+    d.cycle = d.cycle || { periods: [] }; /* {start,end} */
+    d.profile = d.profile || null;
+    return d;
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Opslaan lukt niet (geheugen vol?)'); } }
+
+  /* ---------- hulpjes ---------- */
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parse(s) { var a = s.split('-'); return new Date(+a[0], +a[1] - 1, +a[2]); }
+  function addDays(s, n) { var d = parse(s); d.setDate(d.getDate() + n); return ymd(d); }
+  function r(x, d) { var m = Math.pow(10, d || 0); return Math.round(x * m) / m; }
+  function fmt(x, d) { return r(x, d).toLocaleString('nl-NL', { maximumFractionDigits: d || 0 }); }
+  function num(v) { var x = parseFloat(String(v).replace(',', '.')); return isNaN(x) ? 0 : x; }
+  function norm(s) { return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+  function toast(t) { var el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { el.hidden = true; }, 2600); }
+  function dayName(s) {
+    var today = ymd(new Date());
+    if (s === today) return 'Vandaag';
+    if (s === addDays(today, -1)) return 'Gisteren';
+    if (s === addDays(today, 1)) return 'Morgen';
+    return parse(s).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+
+  /* ---------- doelen ---------- */
+  function defaultTargets(sex, goal, kcal, kg, age, ov) {
+    ov = ov || {}; age = age || 35;
+    var m = sex === 'm';
+    var prot = ov.prot || (goal === 'onderhoud' ? 1.2 * kg : 1.8 * kg);
+    var fat = ov.fat || kcal * 0.28 / 9;
+    var carb = ov.carb || Math.max(0, (kcal - prot * 4 - fat * 9) / 4);
+    if (!ov.kcal && (ov.prot || ov.fat || ov.carb)) kcal = prot * 4 + carb * 4 + fat * 9;
+    return {
+      kcal: Math.round(kcal), prot: Math.round(prot), carb: Math.round(carb), fat: Math.round(fat),
+      fiber: 30, sugar: Math.round(kcal * 0.1 / 4), satfat: Math.round(kcal * 0.1 / 9), salt: 6,
+      ca: (age >= 70 || (!m && age >= 50)) ? 1200 : 1000,
+      fe: m ? 11 : (age >= 50 ? 9 : 15),
+      mg: m ? 350 : 300, k: 3500, zn: m ? 11 : 8, vitc: 75,
+      vitd: age >= 70 ? 20 : 10, b12: 4, vita: m ? 750 : 600, folate: 300
+    };
+  }
+  function pct(k, v) { var t = S.targets[k]; return t ? v / t : 0; }
+
+  /* ---------- dag-gegevens ---------- */
+  var day = ymd(new Date());
+  function getDay(d, make) {
+    if (!S.log[d] && make) S.log[d] = { e: [], w: 0 };
+    return S.log[d] || { e: [], w: 0 };
+  }
+  function entryN(e) { var o = {}; NUT.forEach(function (n) { o[n.k] = (e.p[n.k] || 0) * e.g / 100; }); return o; }
+  function totals(d) {
+    var t = {}; NUT.forEach(function (n) { t[n.k] = 0; });
+    getDay(d).e.forEach(function (e) { var n = entryN(e); NUT.forEach(function (x) { t[x.k] += n[x.k]; }); });
+    return t;
+  }
+
+  /* ---------- producten ---------- */
+  /* USDA (Engelse namen); Nederlandse zoekwoorden worden vertaald */
+  var NL = { kip: 'chicken', kippenborst: 'chicken breast', kipfilet: 'chicken breast', rund: 'beef', rundvlees: 'beef', gehakt: 'beef ground', varken: 'pork', varkensvlees: 'pork', spek: 'bacon', ham: 'ham', worst: 'sausage', zalm: 'salmon', tonijn: 'tuna', kabeljauw: 'cod', haring: 'herring', makreel: 'mackerel', garnalen: 'shrimp', vis: 'fish', ei: 'egg', eieren: 'egg', melk: 'milk', yoghurt: 'yogurt', kwaak: 'curd', kaas: 'cheese', boter: 'butter', room: 'cream', ijs: 'ice cream', brood: 'bread', beschuit: 'rusk', rijst: 'rice', pasta: 'pasta', spaghetti: 'spaghetti', macaroni: 'macaroni', aardappel: 'potato', aardappelen: 'potato', patat: 'french fries', zoete: 'sweet', havermout: 'oats', haver: 'oats', granen: 'cereal', ontbijtgranen: 'cereal', muesli: 'granola', appel: 'apple', peer: 'pear', banaan: 'banana', sinaasappel: 'orange', citroen: 'lemon', druiven: 'grapes', aardbeien: 'strawberries', frambozen: 'raspberries', bramen: 'blackberries', bosbessen: 'blueberries', kers: 'cherries', kersen: 'cherries', ananas: 'pineapple', meloen: 'melon', watermeloen: 'watermelon', perzik: 'peaches', pruim: 'plums', pruimen: 'plums', abrikoos: 'apricots', dadels: 'dates', vijgen: 'figs', rozijnen: 'raisins', tomaat: 'tomatoes', tomaten: 'tomatoes', komkommer: 'cucumber', wortel: 'carrots', wortelen: 'carrots', ui: 'onions', uien: 'onions', knoflook: 'garlic', sla: 'lettuce', spinazie: 'spinach', boerenkool: 'kale', broccoli: 'broccoli', bloemkool: 'cauliflower', spruitjes: 'brussels sprouts', paprika: 'peppers', champignons: 'mushrooms', courgette: 'squash', aubergine: 'eggplant', mais: 'corn', erwten: 'peas', bonen: 'beans', linzen: 'lentils', kikkererwten: 'chickpeas', tofu: 'tofu', sojamelk: 'soy milk', noten: 'nuts', amandelen: 'almonds', walnoten: 'walnuts', pinda: 'peanuts', pindas: 'peanuts', pindakaas: 'peanut butter', hazelnoten: 'hazelnuts', cashewnoten: 'cashew', zaden: 'seeds', zonnebloempitten: 'sunflower seeds', chocolade: 'chocolate', koek: 'cookies', koekjes: 'cookies', taart: 'cake', cake: 'cake', suiker: 'sugar', honing: 'honey', jam: 'jams', olie: 'oil', olijfolie: 'olive oil', mayonaise: 'mayonnaise', ketchup: 'catsup', soep: 'soup', pizza: 'pizza', koffie: 'coffee', thee: 'tea', bier: 'beer', wijn: 'wine', sap: 'juice', limonade: 'carbonated', cola: 'cola', water: 'water', gekookt: 'cooked boiled', gebakken: 'fried', gebraden: 'roasted', rauw: 'raw', gegrild: 'grilled', gestoomd: 'steamed', vol: 'whole', magere: 'nonfat', halfvol: '2%', eiwit: 'egg white', eigeel: 'egg yolk', lam: 'lamb', kalkoen: 'turkey', eend: 'duck', kalf: 'veal', lever: 'liver', rijstwafel: 'rice cakes', cracker: 'crackers', crackers: 'crackers', popcorn: 'popcorn', chips: 'potato chips', tortilla: 'tortilla', couscous: 'couscous', quinoa: 'quinoa', bulgur: 'bulgur', gerst: 'barley', roggebrood: 'rye bread', volkoren: 'whole-wheat', mango: 'mango', kiwi: 'kiwifruit', avocado: 'avocados', granaatappel: 'pomegranate', rode: 'red', witte: 'white', groene: 'green', zwarte: 'black' };
+  var usdaFoods = [], nevoFoods = [];
+  function loadNevo() {
+    if (window.BORDJE_NEVO_ROWS || document.getElementById('nevojs')) return;
+    var sc = document.createElement('script'); sc.id = 'nevojs'; sc.src = 'nevo.js';
+    sc.onload = function () {
+      var K = ['kcal', 'prot', 'carb', 'fat', 'sugar', 'fiber', 'satfat', 'sodium', 'ca', 'fe', 'mg', 'k', 'zn', 'vitc', 'vitd', 'b12', 'vita', 'folate'];
+      nevoFoods = window.BORDJE_NEVO_ROWS.map(function (r, i) {
+        var p = {}; for (var j = 0; j < K.length; j++) p[K[j]] = r[2 + j];
+        p.salt = Math.round(p.sodium * 2.5) / 1000; delete p.sodium;
+        return { id: 'n' + i, name: r[0], portion: r[1], p: p, builtin: true, nevo: true, n: norm(r[0] + ' ' + (r[20] || '')) };
+      });
+      window.BORDJE_NEVO_ROWS = null;
+      var q = $('q'); if (q && !sheet.hidden && $('results') && q.value && !q.oninput) results();
+    };
+    document.head.appendChild(sc);
+  }
+  function loadUsda() {
+    if (window.BORDJE_USDA_ROWS || document.getElementById('usdajs')) return;
+    var sc = document.createElement('script'); sc.id = 'usdajs'; sc.src = 'usda.js';
+    sc.onload = function () {
+      var K = ['kcal', 'prot', 'carb', 'fat', 'sugar', 'fiber', 'satfat', 'sodium', 'ca', 'fe', 'mg', 'k', 'zn', 'vitc', 'vitd', 'b12', 'vita', 'folate'];
+      usdaFoods = window.BORDJE_USDA_ROWS.map(function (r, i) {
+        var p = {}; for (var j = 0; j < K.length; j++) p[K[j]] = r[2 + j];
+        p.salt = Math.round(p.sodium * 2.5) / 1000; delete p.sodium;
+        return { id: 'u' + i, name: r[0], portion: r[1], p: p, builtin: true, usda: true, n: norm(r[0]) };
+      });
+      window.BORDJE_USDA_ROWS = null;
+      var q = $('q'); if (q && !sheet.hidden && $('results') && q.value && !q.oninput) results();
+    };
+    document.head.appendChild(sc);
+  }
+  function allFoods() { return S.foods.concat(window.BORDJE_FOODS || [], nevoFoods, usdaFoods); }
+  function findFood(id) { return allFoods().filter(function (f) { return f.id === id; })[0]; }
+  function search(q) {
+    var words = norm(q).split(/\s+/).filter(Boolean);
+    var alts = words.map(function (w) { var e = NL[w]; return e ? e.toLowerCase().split(/\s+/) : []; });
+    var list = S.foods.concat(nevoFoods.length ? [] : (window.BORDJE_FOODS || [])).filter(function (f) { var n = norm(f.name + ' ' + (f.brand || '')); return words.every(function (w) { return n.indexOf(w) >= 0; }); });
+    var mine = list.length;
+    if (nevoFoods.length) {
+      var nv = [];
+      for (var k = 0; k < nevoFoods.length && nv.length < 60; k++) {
+        var nn = nevoFoods[k].n; if (words.every(function (w) { return nn.indexOf(w) >= 0; })) nv.push(nevoFoods[k]);
+      }
+      nv.sort(function (a, b) { return a.name.length - b.name.length; });
+      list = list.concat(nv);
+    }
+    if (usdaFoods.length) {
+      var us = [];
+      for (var i = 0; i < usdaFoods.length && us.length < 60; i++) {
+        var n = usdaFoods[i].n, ok = words.every(function (w, wi) { return n.indexOf(w) >= 0 || (alts[wi].length && alts[wi].every(function (a) { return n.indexOf(a) >= 0; })); });
+        if (ok) us.push(usdaFoods[i]);
+      }
+      us.sort(function (a, b) { return a.name.length - b.name.length; });
+      list = list.concat(us);
+    }
+    list.sort(function (a, b) {
+      var ra = S.recent.indexOf(a.id), rb = S.recent.indexOf(b.id);
+      if (ra >= 0 || rb >= 0) return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
+      return (a.builtin ? 1 : 0) - (b.builtin ? 1 : 0);
+    });
+    return list.slice(0, 50);
+  }
+
+
+  /* ---------- gezondheid: stappen, slaap, cyclus ---------- */
+  var SYM = ['Krampen', 'Hoofdpijn', 'Opgeblazen', 'Moe', 'Gevoelig', 'Misselijk', 'Acne', 'Rugpijn'];
+  var MOOD = ['😄', '🙂', '😐', '😟', '😢'];
+  function cycleInfo() {
+    var ps = S.cycle.periods.slice().sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+    if (!ps.length) return null;
+    var gaps = [];
+    for (var i = 1; i < ps.length; i++) gaps.push((parse(ps[i].start) - parse(ps[i - 1].start)) / 864e5);
+    gaps = gaps.filter(function (g) { return g >= 18 && g <= 60; }).slice(-6);
+    var len = gaps.length ? Math.round(gaps.reduce(function (a, b) { return a + b; }, 0) / gaps.length) : 28;
+    var last = ps[ps.length - 1], today = ymd(new Date());
+    var dd = Math.round((parse(today) - parse(last.start)) / 864e5) + 1;
+    var active = !last.end || last.end >= today;
+    var next = addDays(last.start, len);
+    return { len: len, last: last, dayNr: dd, active: active && dd <= 10, next: next, est: gaps.length < 2, ovul: addDays(next, -14) };
+  }
+  function cycleLine() {
+    var c = cycleInfo();
+    if (!c) return 'Nog niets vastgelegd.';
+    var left = Math.round((parse(c.next) - parse(ymd(new Date()))) / 864e5);
+    var t = c.active ? 'Menstruatie, dag ' + c.dayNr : 'Cyclusdag ' + c.dayNr;
+    t += left >= 0 ? ' · volgende over ca. ' + left + ' dagen' : ' · ' + (-left) + ' dagen later dan verwacht';
+    return t + (c.est ? ' (schatting, wordt beter met meer data)' : '');
+  }
+  function healthCard(D) {
+    var st = D.steps || 0, sl = D.sleep || 0, gs = S.goals;
+    var h = '<div class="card"><h2>Gezondheid</h2>';
+    h += '<div class="row sp"><span>🚶 Stappen</span><button class="btn alt sm" data-a="steps">' + (st ? fmt(st) : 'Invullen') + '</button></div>' + barHtml0(st / gs.steps);
+    h += '<div class="row sp" style="margin-top:12px"><span>😴 Slaap</span><button class="btn alt sm" data-a="sleep">' + (sl ? fmt(sl, 1) + ' u' + (D.sq ? ' · ' + D.sq + '/5' : '') : 'Invullen') + '</button></div>' + barHtml0(sl / gs.sleep);
+    h += '<div class="row sp" style="margin-top:12px"><span>🌸 Cyclus</span><button class="btn alt sm" data-a="cycle">Open</button></div><div class="muted">' + esc(cycleLine()) + (D.mood ? ' · stemming ' + D.mood : '') + '</div></div>';
+    return h;
+  }
+  function stepsSheet() {
+    var D = getDay(day);
+    openSheet(head('Stappen') + '<div class="muted">Lees het af uit de Gezondheid-app van je iPhone en vul het hier in. Automatisch koppelen kan een webapp niet.</div><label for="sv">Stappen op ' + esc(dayName(day).toLowerCase()) + '</label><input id="sv" type="number" inputmode="numeric" value="' + (D.steps || '') + '"><label for="sg">Dagdoel</label><input id="sg" type="number" inputmode="numeric" value="' + S.goals.steps + '"><button class="btn full" style="margin-top:14px" data-a="stepsave">Opslaan</button>');
+  }
+  function sleepSheet() {
+    var D = getDay(day); sqv = D.sq || 0;
+    openSheet(head('Slaap') + '<div class="two"><div><label for="slv">Uren geslapen</label><input id="slv" type="number" inputmode="decimal" step="0.25" value="' + (D.sleep || '') + '"></div><div><label for="slg">Doel (uur)</label><input id="slg" type="number" inputmode="decimal" step="0.25" value="' + S.goals.sleep + '"></div></div><label>Hoe uitgerust? (1 tot 5)</label><div class="chips" id="sq">' + [1, 2, 3, 4, 5].map(function (n) { return '<button class="chip' + (D.sq === n ? ' on' : '') + '" data-a="sq" data-v="' + n + '">' + n + '</button>'; }).join('') + '</div><button class="btn full" style="margin-top:14px" data-a="sleepsave">Opslaan</button>');
+  }
+  function cycleSheet() {
+    var D = getDay(day), c = cycleInfo(), sym = D.sym || [];
+    var h = head('Cyclus') + '<div class="card"><b>' + esc(cycleLine()) + '</b>' + (c ? '<div class="muted">Gemiddelde cyclus ' + c.len + ' dagen. Verwachte eisprong rond ' + esc(dayShort(c.ovul)) + ' (schatting, geen anticonceptie).</div>' : '') + '</div>' +
+      '<div class="row"><button class="btn grow" data-a="perstart">Menstruatie begint (' + esc(dayShort(day)) + ')</button></div>' +
+      '<div class="row" style="margin-top:8px"><button class="btn alt grow" data-a="perend">Menstruatie eindigt (' + esc(dayShort(day)) + ')</button></div>' +
+      '<h2 style="margin-top:18px">Klachten op ' + esc(dayName(day).toLowerCase()) + '</h2><div class="chips" id="syms">' + SYM.map(function (x) { return '<button class="chip' + (sym.indexOf(x) >= 0 ? ' on' : '') + '" data-a="sym" data-v="' + x + '">' + x + '</button>'; }).join('') + '</div>' +
+      '<div class="chips">' + MOOD.map(function (m) { return '<button class="chip' + (D.mood === m ? ' on' : '') + '" data-a="mood" data-v="' + m + '">' + m + '</button>'; }).join('') + '</div>';
+    var ps = S.cycle.periods.slice().sort(function (a, b) { return a.start < b.start ? 1 : -1; }).slice(0, 8);
+    if (ps.length) h += '<h2 style="margin-top:18px">Eerdere periodes</h2>' + ps.map(function (p) { return '<div class="entry"><span>' + esc(dayShort(p.start)) + (p.end ? ' tot ' + esc(dayShort(p.end)) : ' (loopt)') + '</span><button class="btn alt sm" data-a="perdel" data-v="' + p.start + '">✕</button></div>'; }).join('');
+    h += '<div class="muted" style="margin-top:14px">Alles blijft op dit toestel en zit in je back-up. Niets wordt gedeeld.</div>';
+    openSheet(h);
+  }
+
+  /* ---------- schermen ---------- */
+  var tab = 'dag';
+  var range = 14;
+  $('tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    tab = b.dataset.tab;
+    Array.prototype.forEach.call($('tabs').children, function (x) { x.classList.toggle('on', x === b); });
+    render(); window.scrollTo(0, 0);
+  });
+  function render() {
+    if (tab === 'dag') renderDay();
+    else if (tab === 'voortgang') renderProgress();
+    else if (tab === 'eigen') renderOwn();
+    else renderMore();
+  }
+
+  function barHtml(k, v) {
+    var n = NBY[k], t = S.targets[k] || 0, p = t ? v / t : 0, cls = '';
+    if (n.max) cls = p > 1 ? 'over' : p > 0.85 ? 'warn' : '';
+    else cls = '';
+    return '<div class="bar ' + cls + '"><i style="width:' + Math.min(100, p * 100) + '%"></i></div>';
+  }
+
+  function renderDay() {
+    var D = getDay(day), T = totals(day), kt = S.targets.kcal || 0;
+    var left = kt - T.kcal;
+    var h = '<div class="date"><button data-a="prev" aria-label="Vorige dag">‹</button><b>' + esc(dayName(day)) + '</b><button data-a="next" aria-label="Volgende dag">›</button></div>';
+    h += '<div class="card"><div class="row sp"><div><div class="big">' + fmt(T.kcal) + '</div><div class="muted">van ' + fmt(kt) + ' kcal</div></div>' +
+      '<div style="text-align:right"><div class="big" style="color:' + (left < 0 ? 'var(--danger)' : 'var(--brand)') + '">' + fmt(Math.abs(left)) + '</div><div class="muted">' + (left < 0 ? 'kcal over' : 'kcal over te eten') + '</div></div></div>' +
+      '<div style="margin:10px 0">' + barHtml('kcal', T.kcal) + '</div><div class="macros">' +
+      ['prot', 'carb', 'fat'].map(function (k) { return '<div><b>' + NBY[k].n + '</b><br>' + fmt(T[k]) + ' / ' + fmt(S.targets[k]) + ' g' + barHtml(k, T[k]) + '</div>'; }).join('') + '</div></div>';
+
+    MEALS.forEach(function (m) {
+      var es = D.e.filter(function (e) { return e.meal === m[0]; });
+      var kc = es.reduce(function (a, e) { return a + (e.p.kcal || 0) * e.g / 100; }, 0);
+      h += '<div class="card meal"><div class="row sp"><h3>' + m[1] + '</h3><span class="muted">' + (es.length ? fmt(kc) + ' kcal' : '') + '</span></div>';
+      es.forEach(function (e) {
+        h += '<button class="entry" data-a="edit" data-id="' + e.id + '"><span>' + esc(e.name) + '<small>' + (e.portion ? fmt(e.g / e.portion, 1) + ' portie · ' : '') + fmt(e.g) + ' g</small></span><b>' + fmt((e.p.kcal || 0) * e.g / 100) + '</b></button>';
+      });
+      h += '<button class="btn alt sm full" style="margin-top:8px" data-a="add" data-meal="' + m[0] + '">+ Toevoegen</button></div>';
+    });
+
+    h += '<div class="card"><div class="row sp"><h2 style="margin:0">Water</h2><b>' + fmt((D.w || 0) / 1000, 2) + ' l</b></div><div class="row" style="margin-top:10px">' +
+      '<button class="btn alt sm grow" data-a="water" data-v="250">+ glas</button><button class="btn alt sm grow" data-a="water" data-v="500">+ fles</button><button class="btn alt sm" data-a="water" data-v="-250">−</button></div></div>';
+
+    h += healthCard(D);
+
+    if (!D.e.length) {
+      var prev = addDays(day, -1);
+      if (getDay(prev).e.length) h += '<button class="btn alt full" style="margin-bottom:14px" data-a="copyprev">Kopieer ' + esc(dayName(prev).toLowerCase()) + '</button>';
+    }
+
+    h += renderGaps(T, D);
+
+    var groups = ['Macro', 'Overig', 'Mineralen', 'Vitamines'];
+    h += '<div class="card"><h2>Alle voedingsstoffen</h2>';
+    groups.forEach(function (g) {
+      h += '<div class="muted" style="margin-top:8px"><b>' + g + '</b></div>';
+      NUT.filter(function (n) { return n.g === g; }).forEach(function (n) {
+        h += '<div class="nut"><span>' + n.n + '</span>' + barHtml(n.k, T[n.k]) + '<span>' + fmt(T[n.k], n.d) + ' / ' + fmt(S.targets[n.k], n.d) + ' ' + n.u + '</span></div>';
+      });
+    });
+    h += '</div>';
+    view.innerHTML = h;
+  }
+
+  function renderGaps(T, D) {
+    if (!D.e.length) return '';
+    var low = NUT.filter(function (n) { return !n.max && n.k !== 'kcal' && S.targets[n.k]; })
+      .map(function (n) { return { n: n, p: T[n.k] / S.targets[n.k] }; })
+      .filter(function (x) { return x.p < 0.6; })
+      .sort(function (a, b) { return a.p - b.p; }).slice(0, 4);
+    if (!low.length) return '<div class="card"><h2>Mooi bezig</h2><div class="muted">Alles staat boven 60% van je doel.</div></div>';
+    var h = '<div class="card"><h2>Nog te weinig</h2><ul class="tip" style="margin:0;padding-left:20px">';
+    low.forEach(function (x) {
+      var k = x.n.k;
+      var tips = (window.BORDJE_FOODS || []).filter(function (f) { return f.p.kcal > 0 && f.p[k] > 0; })
+        .sort(function (a, b) { return (b.p[k] / (a.p.kcal + 30) * 0) + (b.p[k] / (b.p.kcal + 30)) - (a.p[k] / (a.p.kcal + 30)); }).slice(0, 3).map(function (f) { return f.name.toLowerCase(); });
+      h += '<li><b>' + x.n.n + '</b> ' + Math.round(x.p * 100) + '%' + (tips.length ? '. Denk aan ' + tips.join(', ') + '.' : '') + '</li>';
+    });
+    return h + '</ul></div>';
+  }
+
+  /* voortgang */
+  function lastDays(n) { var a = [], t = ymd(new Date()); for (var i = n - 1; i >= 0; i--) a.push(addDays(t, -i)); return a; }
+  function barChart(vals, labels, target, color) {
+    var W = 320, H = 130, max = Math.max.apply(null, vals.concat([target || 0, 1])) * 1.1, bw = W / vals.length;
+    var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + (H + 18) + '" role="img">';
+    vals.forEach(function (v, i) {
+      var h = v / max * H;
+      s += '<rect x="' + (i * bw + 1) + '" y="' + (H - h) + '" width="' + Math.max(1, bw - 2) + '" height="' + h + '" rx="2" fill="' + (v ? color : 'rgba(128,128,128,.25)') + '"/>';
+    });
+    if (target) { var y = H - target / max * H; s += '<line x1="0" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#f4a300" stroke-width="2" stroke-dasharray="5 4"/>'; }
+    s += '<text x="0" y="' + (H + 14) + '" font-size="10" fill="currentColor" opacity=".6">' + labels[0] + '</text><text x="' + W + '" y="' + (H + 14) + '" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">' + labels[labels.length - 1] + '</text></svg>';
+    return s;
+  }
+  function lineChart(pts, unit) {
+    if (pts.length < 2) return '<div class="muted">Voer minstens twee metingen in voor een grafiek.</div>';
+    var W = 320, H = 130, xs = pts.map(function (p) { return p.t; }), ys = pts.map(function (p) { return p.v; });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys) - 0.5, y1 = Math.max.apply(null, ys) + 0.5;
+    var px = function (t) { return 8 + (t - x0) / (x1 - x0 || 1) * (W - 16); }, py = function (v) { return H - 6 - (v - y0) / (y1 - y0 || 1) * (H - 14); };
+    var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + (H + 18) + '"><polyline fill="none" stroke="#1f6f5c" stroke-width="3" stroke-linejoin="round" points="' + pts.map(function (p) { return px(p.t) + ',' + py(p.v); }).join(' ') + '"/>';
+    pts.forEach(function (p) { s += '<circle cx="' + px(p.t) + '" cy="' + py(p.v) + '" r="3.5" fill="#1f6f5c"/>'; });
+    s += '<text x="0" y="' + (H + 14) + '" font-size="10" fill="currentColor" opacity=".6">' + fmt(ys[0], 1) + ' ' + unit + '</text><text x="' + W + '" y="' + (H + 14) + '" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">' + fmt(ys[ys.length - 1], 1) + ' ' + unit + '</text></svg>';
+    return s;
+  }
+  function renderProgress() {
+    var days = lastDays(range), logged = days.filter(function (d) { return getDay(d).e.length; });
+    var tots = days.map(totals);
+    var h = '<div class="chips">' + [7, 14, 30, 90].map(function (n) { return '<button class="chip' + (n === range ? ' on' : '') + '" data-a="range" data-v="' + n + '">' + n + ' dagen</button>'; }).join('') + '</div>';
+    var avg = {}; NUT.forEach(function (n) { avg[n.k] = logged.length ? logged.reduce(function (a, d) { return a + totals(d)[n.k]; }, 0) / logged.length : 0; });
+    h += '<div class="card"><h2>Calorieën per dag</h2>' + barChart(tots.map(function (t) { return t.kcal; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.kcal, '#1f6f5c') +
+      '<div class="muted">Gemiddeld ' + fmt(avg.kcal) + ' kcal op ' + logged.length + ' van ' + range + ' dagen met gegevens. Oranje lijn = doel.</div></div>';
+    h += '<div class="card"><h2>Eiwit per dag</h2>' + barChart(tots.map(function (t) { return t.prot; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.prot, '#e5637a') + '<div class="muted">Gemiddeld ' + fmt(avg.prot) + ' g.</div></div>';
+    h += '<div class="card"><h2>Stappen per dag</h2>' + barChart(days.map(function (d) { return getDay(d).steps || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.steps, '#4a90d9') + '</div>';
+    h += '<div class="card"><h2>Slaap per dag</h2>' + barChart(days.map(function (d) { return getDay(d).sleep || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.sleep, '#7e57c2') + '</div>';
+    var wp = Object.keys(S.weights).sort().map(function (d) { return { t: parse(d).getTime(), v: S.weights[d] }; });
+    h += '<div class="card"><div class="row sp"><h2 style="margin:0">Gewicht</h2><button class="btn sm" data-a="measure">Meting</button></div>' + lineChart(wp.slice(-60), 'kg') + '</div>';
+    var wa = Object.keys(S.waist).sort().map(function (d) { return { t: parse(d).getTime(), v: S.waist[d] }; });
+    if (wa.length) h += '<div class="card"><h2>Tailleomtrek</h2>' + lineChart(wa.slice(-60), 'cm') + '</div>';
+    h += '<div class="card"><h2>Gemiddelde per voedingsstof</h2><div class="muted">Als % van je doel, over de dagen met gegevens.</div>';
+    NUT.forEach(function (n) { if (n.k === 'kcal') return; h += '<div class="nut"><span>' + n.n + '</span>' + barHtml(n.k, avg[n.k]) + '<span>' + Math.round(pct(n.k, avg[n.k]) * 100) + '%</span></div>'; });
+    view.innerHTML = h + '</div>';
+  }
+  function dayShort(d) { return parse(d).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' }); }
+
+  /* eigen producten en recepten */
+  function renderOwn() {
+    var h = '<div class="row"><button class="btn grow" data-a="newfood">+ Eigen product</button><button class="btn grow acc" data-a="newrecipe">+ Recept</button></div><div style="height:14px"></div>';
+    var mine = S.foods.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'nl'); });
+    if (!mine.length) h += '<div class="card muted">Nog niets eigen. Voeg een product toe met de waarden van het etiket, of maak een recept van losse ingrediënten. Gescande producten worden hier ook bewaard.</div>';
+    mine.forEach(function (f) {
+      h += '<button class="hit" data-a="editfood" data-id="' + f.id + '"><b>' + (f.r ? '🍲 ' : '') + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g' + (f.brand ? ' · ' + esc(f.brand) : '') + '</small></button>';
+    });
+    view.innerHTML = h;
+  }
+
+  function renderMore() {
+    var t = S.targets;
+    view.innerHTML =
+      '<div class="card"><h2>Mijn doel</h2><div class="muted">' + fmt(t.kcal) + ' kcal · ' + fmt(t.prot) + ' g eiwit' + (S.profile ? ' · ' + esc(S.profile.goalName) : '') + '</div>' +
+      '<div class="row" style="margin-top:10px"><button class="btn grow" data-a="calc">Doel berekenen</button><button class="btn alt grow" data-a="targets">Doelen aanpassen</button></div></div>' +
+      '<div class="card"><h2>Vasten</h2>' + fastHtml() + '</div>' +
+      '<div class="card"><h2>Meting invoeren</h2><button class="btn alt full" data-a="measure">Gewicht of tailleomtrek</button></div>' +
+      '<div class="card"><h2>Back-up</h2><div class="muted">Alles staat alleen op dit toestel, ook je cyclus. Maak regelmatig een back-up (bewaar het bestand in iCloud Drive). Als je de app van het beginscherm haalt, is alles weg.</div>' +
+      '<div class="row" style="margin-top:10px"><button class="btn grow" data-a="export">Back-up maken</button><button class="btn alt grow" data-a="import">Terugzetten</button></div>' +
+      '<button class="btn alt full" style="margin-top:8px" data-a="csv">Dagboek als CSV (Excel)</button></div>' +
+      '<div class="card"><h2>Over Bordje</h2><div class="muted">Versie ' + VER + '. Voedingswaarden: Nederlands Voedingsstoffenbestand, NEVO-online versie 2025/9.0, Rijksinstituut voor Volksgezondheid en Milieu (RIVM), licentie CC BY 4.0; USDA FoodData Central (SR Legacy); Open Food Facts. Het RIVM aanvaardt geen aansprakelijkheid voor gebruik van de gegevens. Geen account, geen advertenties, geen tracking. Alleen als je zelf een barcode scant of online zoekt, gaat die zoekterm naar Open Food Facts. De ingebouwde startlijst bevat ruwe gemiddelden; controleer gescande en eigen producten met het etiket.</div></div>';
+  }
+  function fastHtml() {
+    var f = S.fast;
+    if (!f) return '<div class="muted">Geen vastenperiode actief.</div><div class="row" style="margin-top:8px"><button class="btn grow" data-a="fast" data-v="14">14 uur</button><button class="btn grow" data-a="fast" data-v="16">16 uur</button><button class="btn grow" data-a="fast" data-v="18">18 uur</button></div>';
+    var el = (Date.now() - f.start) / 3600000, left = f.goal - el;
+    return '<div class="big">' + fmt(el, 1) + ' u</div><div class="muted">' + (left > 0 ? 'Nog ' + fmt(left, 1) + ' uur tot je ' + f.goal + ' uur haalt.' : 'Doel van ' + f.goal + ' uur gehaald.') + '</div>' + barHtml0(el / f.goal) +
+      '<button class="btn alt full" style="margin-top:10px" data-a="fastend">Stoppen</button>';
+  }
+  function barHtml0(p) { return '<div class="bar" style="margin-top:8px"><i style="width:' + Math.min(100, p * 100) + '%"></i></div>'; }
+
+  /* ---------- sheets ---------- */
+  var stack = [];
+  function openSheet(html, keep) {
+    if (!keep) stack = [];
+    sheet.innerHTML = '<div class="inner">' + html + '</div>';
+    sheet.hidden = false; sheet.scrollTop = 0; document.body.style.overflow = 'hidden';
+  }
+  function closeSheet() { stopScan(); sheet.hidden = true; sheet.innerHTML = ''; document.body.style.overflow = ''; render(); }
+  function head(title) { return '<div class="row sp"><h2>' + title + '</h2><button class="btn alt sm" data-a="close">Sluiten</button></div>'; }
+
+  /* toevoegen */
+  var curMeal = 'ontbijt', sqv = 0;
+  function addSheet(q) {
+    q = q || '';
+    var h = head('Toevoegen aan ' + (MEALS.filter(function (m) { return m[0] === curMeal; })[0] || ['', ''])[1].toLowerCase()) +
+      '<div class="chips">' + MEALS.map(function (m) { return '<button class="chip' + (m[0] === curMeal ? ' on' : '') + '" data-a="setmeal" data-v="' + m[0] + '">' + m[1] + '</button>'; }).join('') + '</div>' +
+      '<input id="q" type="search" placeholder="Zoek een product" value="' + esc(q) + '" autocomplete="off">' +
+      '<div class="row" style="margin:10px 0"><button class="btn grow" data-a="scan">📷 Scan barcode</button><button class="btn alt grow" data-a="online">Zoek online</button></div>' +
+      '<div class="row" style="margin-bottom:12px"><button class="btn alt sm grow" data-a="quick">Snel calorieën</button><button class="btn alt sm grow" data-a="newfood">Eigen product</button><button class="btn alt sm grow" data-a="newrecipe">Recept</button></div>' +
+      '<div id="results"></div>';
+    openSheet(h);
+    results();
+    setTimeout(function () { var el = $('q'); if (el && !q) el.focus(); }, 50);
+  }
+  function results() {
+    var q = $('q').value.trim(), list;
+    if (q) list = search(q);
+    else list = S.recent.map(findFood).filter(Boolean).slice(0, 12);
+    var el = $('results');
+    if (!list.length) { el.innerHTML = '<div class="muted">' + (q ? 'Niks gevonden. Probeer "Zoek online", scan de barcode of maak een eigen product.' : 'Typ om te zoeken. Hier verschijnen straks je recente producten.') + '</div>'; return; }
+    el.innerHTML = (q ? '' : '<div class="muted" style="margin-bottom:6px">Recent</div>') + list.map(function (f) {
+      return '<button class="hit" data-a="pick" data-id="' + f.id + '"><b>' + (f.r ? '🍲 ' : '') + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g' + (f.portion ? ' · portie ' + fmt(f.portion) + ' g = ' + fmt(f.p.kcal * f.portion / 100) + ' kcal' : '') + (f.brand ? ' · ' + esc(f.brand) : '') + (f.usda ? ' · USDA' : f.nevo ? ' · NEVO' : f.builtin ? ' · startlijst' : '') + '</small></button>';
+    }).join('');
+  }
+  var amountCtx = null;
+  function amountSheet(f, entry) {
+    amountCtx = { f: f, entry: entry };
+    var por = entry ? entry.portion : f.portion;
+    amountCtx.por = por || 0;
+    var g = entry ? entry.g : (por || 100);
+    var h = head(esc(entry ? entry.name : f.name)) +
+      '<div class="two"><div><label for="amt">Gram of ml</label><input id="amt" type="number" inputmode="decimal" value="' + g + '" min="0" step="any"></div>' +
+      (por ? '<div><label for="amp">Porties van ' + fmt(por) + ' g</label><input id="amp" type="number" inputmode="decimal" value="' + r(g / por, 2) + '" min="0" step="any"></div>' : '') + '</div>' +
+      '<div class="chips">' + [50, 100, 150, 200, 250].map(function (n) { return '<button class="chip" data-a="amtset" data-v="' + n + '">' + n + '</button>'; }).join('') + (por ? [0.5, 1, 1.5, 2].map(function (x) { return '<button class="chip" data-a="amtset" data-v="' + r(por * x, 1) + '">' + x + ' portie' + (x === 1 ? '' : 's') + '</button>'; }).join('') : '') + '</div>' +
+      '<div class="card" id="amtprev"></div>' +
+      (entry ? '' : '<label for="meal">Maaltijd</label>') + '<select id="meal"' + (entry ? '' : '') + '>' + MEALS.map(function (m) { return '<option value="' + m[0] + '"' + (m[0] === (entry ? entry.meal : curMeal) ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>' +
+      '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="amtsave">' + (entry ? 'Opslaan' : 'Toevoegen') + '</button>' + (entry ? '<button class="btn bad" data-a="amtdel">Verwijder</button>' : '') + '</div>';
+    openSheet(h);
+    amtPreview();
+  }
+  function amtPreview() {
+    var g = num($('amt').value), p = (amountCtx.entry || amountCtx.f).p;
+    var html = '<div class="row sp"><b>' + fmt(p.kcal * g / 100) + ' kcal</b><span class="muted">E ' + fmt(p.prot * g / 100, 1) + ' · K ' + fmt(p.carb * g / 100, 1) + ' · V ' + fmt(p.fat * g / 100, 1) + ' g</span></div>';
+    if ($('amp') && amountCtx.por) $('amp').value = r(g / amountCtx.por, 2);
+    $('amtprev').innerHTML = html;
+  }
+
+  function foodForm(f) {
+    var p = f ? f.p : {};
+    var h = head(f ? 'Product aanpassen' : 'Eigen product') +
+      '<div class="msg">Vul de waarden in van het etiket, per 100 gram of per portie (kies hieronder). Leeg laten mag. Opgeslagen staat het altijd per 100 g.</div>' +
+      '<label for="fn">Naam</label><input id="fn" value="' + esc(f ? f.name : '') + '">' +
+      '<div class="two"><div><label for="fb">Merk (optioneel)</label><input id="fb" value="' + esc(f && f.brand || '') + '"></div><div><label for="fp">Portie in gram</label><input id="fp" type="number" inputmode="decimal" value="' + (f && f.portion || '') + '"></div></div>' +
+      '<label for="fu">De waarden hieronder zijn per</label><select id="fu"><option value="100">100 gram of ml</option><option value="portie">1 portie (vul de portiegrootte hierboven in)</option></select>' +
+      '<label for="fc">Barcode (optioneel)</label><input id="fc" inputmode="numeric" value="' + esc(f && f.code || '') + '">' +
+      '<div class="two">' + NUT.map(function (n) { return '<div><label for="n_' + n.k + '">' + n.n + ' (' + n.u + ')</label><input id="n_' + n.k + '" type="number" inputmode="decimal" step="any" value="' + (p[n.k] != null && p[n.k] !== '' ? p[n.k] : '') + '"></div>'; }).join('') + '</div>' +
+      '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="foodsave" data-id="' + (f ? f.id : '') + '">Opslaan</button>' + (f ? '<button class="btn bad" data-a="fooddel" data-id="' + f.id + '">Verwijder</button>' : '') + '</div>';
+    openSheet(h);
+  }
+  function saveFood(id) {
+    var name = $('fn').value.trim(); if (!name) { toast('Geef het product een naam'); return; }
+    var p = {}, pg = num($('fp').value), perPortion = $('fu').value === 'portie';
+    if (perPortion && !(pg > 0)) { toast('Vul eerst de portiegrootte in gram in'); return; }
+    NUT.forEach(function (n) { p[n.k] = num($('n_' + n.k).value) * (perPortion ? 100 / pg : 1); });
+    var f = id ? S.foods.filter(function (x) { return x.id === id; })[0] : null;
+    if (!f) { f = { id: uid() }; S.foods.push(f); }
+    f.name = name; f.brand = $('fb').value.trim(); f.portion = num($('fp').value) || 0; f.code = $('fc').value.trim(); f.p = p;
+    save(); toast('Opgeslagen');
+    if (afterFood) { var cb = afterFood; afterFood = null; cb(f); } else closeSheet();
+  }
+  var afterFood = null;
+
+  /* recepten */
+  var rec = null;
+  function recipeSheet(f) {
+    if (!rec) rec = f && f.r ? { id: f.id, name: f.name, portions: f.r.portions, items: f.r.items.slice() } : { id: '', name: '', portions: 4, items: [] };
+    var tot = recTotals();
+    var h = head(rec.id ? 'Recept aanpassen' : 'Nieuw recept') +
+      '<label for="rn">Naam</label><input id="rn" value="' + esc(rec.name) + '">' +
+      '<label for="rp">Aantal porties</label><input id="rp" type="number" inputmode="numeric" value="' + rec.portions + '">' +
+      '<h2 style="margin-top:16px">Ingrediënten</h2>' +
+      rec.items.map(function (it, i) { return '<div class="entry"><span>' + esc(it.name) + '<small>' + fmt(it.g) + ' g</small></span><button class="btn alt sm" data-a="recdel" data-i="' + i + '">✕</button></div>'; }).join('') +
+      '<button class="btn alt full" style="margin-top:8px" data-a="recadd">+ Ingrediënt</button>' +
+      '<div class="card" style="margin-top:14px"><b>Per portie:</b> ' + fmt(tot.kcal / Math.max(1, rec.portions)) + ' kcal · E ' + fmt(tot.prot / Math.max(1, rec.portions)) + ' · K ' + fmt(tot.carb / Math.max(1, rec.portions)) + ' · V ' + fmt(tot.fat / Math.max(1, rec.portions)) + ' g<div class="muted">Totaal gewicht ' + fmt(tot.g) + ' g. Weeg het eindgerecht en vul dat in als je wilt (anders tel ik de rauwe ingrediënten).</div>' +
+      '<label for="rw">Gewicht eindgerecht in gram (optioneel)</label><input id="rw" type="number" inputmode="decimal" value="' + (rec.weight || '') + '"></div>' +
+      '<div class="row"><button class="btn grow" data-a="recsave">Opslaan</button><button class="btn alt" data-a="reccancel">Annuleren</button></div>';
+    openSheet(h);
+  }
+  function recTotals() {
+    var t = { g: 0 }; NUT.forEach(function (n) { t[n.k] = 0; });
+    rec.items.forEach(function (it) { t.g += it.g; NUT.forEach(function (n) { t[n.k] += (it.p[n.k] || 0) * it.g / 100; }); });
+    return t;
+  }
+  function keepRec() { if ($('rn')) { rec.name = $('rn').value; rec.portions = num($('rp').value) || 1; rec.weight = num($('rw').value) || 0; } }
+
+  /* instellingen */
+  function targetsSheet() {
+    var h = head('Doelen aanpassen') + '<div class="muted">Bij "max" is het een bovengrens.</div><div class="two">' +
+      NUT.map(function (n) { return '<div><label for="t_' + n.k + '">' + n.n + ' (' + n.u + ')' + (n.max ? ' max' : '') + '</label><input id="t_' + n.k + '" type="number" inputmode="decimal" step="any" value="' + (S.targets[n.k] || '') + '"></div>'; }).join('') +
+      '</div><button class="btn full" style="margin-top:14px" data-a="targetsave">Opslaan</button>';
+    openSheet(h);
+  }
+  function calcSheet() {
+    var pr = S.profile || { sex: 'v', age: 35, h: 170, kg: 70, act: 1.4, goal: 'afvallen', rate: 0.5 };
+    var h = head('Doel berekenen') + '<div class="msg">Een schatting (Mifflin-St Jeor), geen medisch advies. Kijk na 2 tot 3 weken naar je gewichtslijn en pas aan.</div>' +
+      '<div class="two"><div><label for="cs">Geslacht (voor de formule)</label><select id="cs"><option value="v"' + (pr.sex === 'v' ? ' selected' : '') + '>Vrouw</option><option value="m"' + (pr.sex === 'm' ? ' selected' : '') + '>Man</option></select></div><div><label for="ca2">Leeftijd</label><input id="ca2" type="number" inputmode="numeric" value="' + pr.age + '"></div>' +
+      '<div><label for="ch">Lengte (cm)</label><input id="ch" type="number" inputmode="decimal" value="' + pr.h + '"></div><div><label for="ck">Gewicht (kg)</label><input id="ck" type="number" inputmode="decimal" value="' + (lastWeight() || pr.kg) + '"></div></div>' +
+      '<label for="cact">Hoe actief ben je?</label><select id="cact">' + [[1.2, 'Zittend, weinig bewegen'], [1.4, 'Licht actief (wandelen, 1-2x sport)'], [1.55, 'Actief (3-4x sport)'], [1.75, 'Zeer actief']].map(function (a) { return '<option value="' + a[0] + '"' + (a[0] === pr.act ? ' selected' : '') + '>' + a[1] + '</option>'; }).join('') + '</select>' +
+      '<label for="cg">Doel</label><select id="cg"><option value="afvallen"' + (pr.goal === 'afvallen' ? ' selected' : '') + '>Afvallen (eiwitrijk om spier te houden)</option><option value="spier"' + (pr.goal === 'spier' ? ' selected' : '') + '>Spier opbouwen</option><option value="onderhoud"' + (pr.goal === 'onderhoud' ? ' selected' : '') + '>Gezond eten, gewicht houden</option></select>' +
+      '<label for="cr">Afvallen: kilo per week</label><select id="cr">' + [0.25, 0.5, 0.75].map(function (x) { return '<option value="' + x + '"' + (x === pr.rate ? ' selected' : '') + '>' + x + ' kg (' + (x === 0.5 ? 'aanbevolen' : x < 0.5 ? 'rustig' : 'pittig') + ')</option>'; }).join('') + '</select>' +
+      '<h2 style="margin-top:18px">Eigen macrodoelen (optioneel)</h2><div class="muted">Laat leeg voor automatisch. Vul je alleen macro\'s in, dan reken ik de calorieën daaruit. Vul je alleen calorieën in, dan verdeel ik de rest.</div>' +
+      '<div class="two"><div><label for="ok">Calorieën</label><input id="ok" type="number" inputmode="decimal" value="' + ((pr.ov && pr.ov.kcal) || '') + '"></div><div><label for="op">Eiwit (g)</label><input id="op" type="number" inputmode="decimal" value="' + ((pr.ov && pr.ov.prot) || '') + '"></div><div><label for="oc">Koolhydraten (g)</label><input id="oc" type="number" inputmode="decimal" value="' + ((pr.ov && pr.ov.carb) || '') + '"></div><div><label for="of">Vet (g)</label><input id="of" type="number" inputmode="decimal" value="' + ((pr.ov && pr.ov.fat) || '') + '"></div></div>' +
+      '<button class="btn full" style="margin-top:14px" data-a="calcsave">Berekenen en toepassen</button><div class="muted" style="margin-top:8px">Mineralen en vitamines komen uit de aanbevolen hoeveelheden voor je geslacht en leeftijd (lengte speelt daar geen rol in, die telt mee voor je energiebehoefte). Dit overschrijft je doelen voor energie, macro\'s en de mineralen/vitamines naar standaardwaarden voor je geslacht. Daarna kun je alles nog los aanpassen.</div>';
+    openSheet(h);
+  }
+  function lastWeight() { var k = Object.keys(S.weights).sort(); return k.length ? S.weights[k[k.length - 1]] : 0; }
+  function calcSave() {
+    var sex = $('cs').value, age = num($('ca2').value), hh = num($('ch').value), kg = num($('ck').value), act = num($('cact').value), goal = $('cg').value, rate = num($('cr').value);
+    if (!age || !hh || !kg) { toast('Vul leeftijd, lengte en gewicht in'); return; }
+    var bmr = 10 * kg + 6.25 * hh - 5 * age + (sex === 'm' ? 5 : -161), tdee = bmr * act, kcal = tdee;
+    if (goal === 'afvallen') kcal = Math.max(sex === 'm' ? 1500 : 1200, tdee - rate * 7700 / 7);
+    if (goal === 'spier') kcal = tdee + 250;
+    var ov = { kcal: num($('ok').value), prot: num($('op').value), carb: num($('oc').value), fat: num($('of').value) };
+    if (ov.kcal) kcal = ov.kcal;
+    S.profile = { ov: ov, sex: sex, age: age, h: hh, kg: kg, act: act, goal: goal, rate: rate, goalName: { afvallen: 'afvallen', spier: 'spier opbouwen', onderhoud: 'onderhoud' }[goal] };
+    S.targets = defaultTargets(sex, goal, kcal, kg, age, ov);
+    save(); toast('Doel: ' + fmt(S.targets.kcal) + ' kcal, ' + fmt(S.targets.prot) + ' g eiwit'); closeSheet();
+  }
+  function measureSheet() {
+    var d = ymd(new Date());
+    openSheet(head('Meting') + '<label for="md">Datum</label><input id="md" type="date" value="' + d + '"><div class="two"><div><label for="mw">Gewicht (kg)</label><input id="mw" type="number" inputmode="decimal" step="0.1" value="' + (S.weights[d] || lastWeight() || '') + '"></div><div><label for="mt">Taille (cm)</label><input id="mt" type="number" inputmode="decimal" step="0.5"></div></div><button class="btn full" style="margin-top:14px" data-a="measavesave">Opslaan</button>');
+  }
+
+  /* quick kcal */
+  function quickSheet() {
+    openSheet(head('Snel calorieën') + '<label for="qn">Omschrijving</label><input id="qn" value="Snel toegevoegd"><div class="two"><div><label for="qk">kcal</label><input id="qk" type="number" inputmode="decimal"></div><div><label for="qp">Eiwit (g)</label><input id="qp" type="number" inputmode="decimal"></div><div><label for="qc">Koolh. (g)</label><input id="qc" type="number" inputmode="decimal"></div><div><label for="qf">Vet (g)</label><input id="qf" type="number" inputmode="decimal"></div></div><button class="btn full" style="margin-top:14px" data-a="quicksave">Toevoegen</button>');
+  }
+
+  /* ---------- Open Food Facts ---------- */
+  function offToFood(p) {
+    var n = p.nutriments || {}, g = function (k, mult) { return (n[k + '_100g'] != null ? +n[k + '_100g'] : 0) * (mult || 1); };
+    var kcal = n['energy-kcal_100g'] != null ? +n['energy-kcal_100g'] : (n['energy_100g'] ? n['energy_100g'] / 4.184 : 0);
+    var salt = n.salt_100g != null ? +n.salt_100g : g('sodium') * 2.5;
+    return {
+      id: uid(), name: p.product_name_nl || p.product_name || 'Onbekend product', brand: (p.brands || '').split(',')[0], code: p.code || '',
+      portion: +p.serving_quantity || 0, off: true,
+      p: { kcal: kcal, prot: g('proteins'), carb: g('carbohydrates'), fat: g('fat'), sugar: g('sugars'), fiber: g('fiber'), satfat: g('saturated-fat'), salt: salt,
+        ca: g('calcium', 1000), fe: g('iron', 1000), mg: g('magnesium', 1000), k: g('potassium', 1000), zn: g('zinc', 1000), vitc: g('vitamin-c', 1000), vitd: g('vitamin-d', 1e6), b12: g('vitamin-b12', 1e6), vita: g('vitamin-a', 1e6), folate: g('vitamin-b9', 1e6) }
+    };
+  }
+  var OFF_FIELDS = 'code,product_name,product_name_nl,brands,nutriments,serving_quantity';
+  function offLookup(code) {
+    var msg = $('scanmsg'); if (msg) { msg.hidden = false; msg.textContent = 'Zoeken naar ' + code + '…'; }
+    return fetch('https://world.openfoodfacts.org/api/v2/product/' + encodeURIComponent(code) + '.json?fields=' + OFF_FIELDS)
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.status !== 1 || !j.product) { toast('Niet gevonden in Open Food Facts. Maak het product zelf aan.'); afterFood = null; foodForm({ name: '', code: code, p: {} }); return; }
+        useOff(offToFood(j.product));
+      })
+      .catch(function () { toast('Geen verbinding met Open Food Facts'); });
+  }
+  function useOff(f) {
+    var ex = S.foods.filter(function (x) { return f.code && x.code === f.code; })[0];
+    if (ex) f = ex; else { S.foods.push(f); save(); }
+    stopScan(); amountSheet(f);
+  }
+  function offSearch(q) {
+    $('results').innerHTML = '<div class="muted">Zoeken…</div>';
+    fetch('https://world.openfoodfacts.org/cgi/search.pl?search_simple=1&action=process&json=1&page_size=20&cc=nl&lc=nl&fields=' + OFF_FIELDS + '&search_terms=' + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var list = (j.products || []).filter(function (p) { return p.nutriments && (p.nutriments['energy-kcal_100g'] != null || p.nutriments.energy_100g != null); }).map(offToFood);
+        offList = list;
+        $('results').innerHTML = list.length ? list.map(function (f, i) { return '<button class="hit" data-a="pickoff" data-i="' + i + '"><b>' + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g' + (f.brand ? ' · ' + esc(f.brand) : '') + ' · Open Food Facts</small></button>'; }).join('') : '<div class="muted">Niets gevonden online.</div>';
+      })
+      .catch(function () { $('results').innerHTML = '<div class="muted">Geen verbinding met Open Food Facts.</div>'; });
+  }
+  var offList = [];
+
+  /* ---------- scanner ---------- */
+  var stream = null, timer = null, canvas = document.createElement('canvas'), reader = null, flip = false;
+  function getReader() {
+    if (reader) return reader;
+    var Z = window.ZXing, hints = new Map();
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E]);
+    reader = new Z.MultiFormatReader(); reader.setHints(hints); return reader;
+  }
+  function decode(c, alt) {
+    var Z = window.ZXing;
+    try {
+      var src = new Z.HTMLCanvasElementLuminanceSource(c);
+      var bin = alt ? new Z.GlobalHistogramBinarizer(src) : new Z.HybridBinarizer(src);
+      return getReader().decode(new Z.BinaryBitmap(bin)).getText();
+    } catch (e) { return null; }
+  }
+  function scanSheet() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) { toast('Camera werkt hier niet. Zoek op naam.'); return; }
+    openSheet(head('Scan barcode') + '<video id="video" playsinline muted></video><div class="msg" id="scanmsg">Houd de barcode in beeld, ongeveer 15 cm afstand.</div><div class="muted">Of typ het nummer:</div><div class="row"><input id="codein" inputmode="numeric" placeholder="8710398506251"><button class="btn" data-a="codego">Zoek</button></div>');
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+      .then(function (s) {
+        if (sheet.hidden) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+        stream = s; var v = $('video'); v.srcObject = s; var p = v.play(); if (p && p.catch) p.catch(function () {}); tick();
+      })
+      .catch(function () { var m = $('scanmsg'); if (m) m.textContent = 'Geen toegang tot de camera. Sta de camera toe in Instellingen, of typ het nummer hieronder.'; });
+  }
+  function tick() {
+    timer = setTimeout(function () {
+      if (!stream) return;
+      var v = $('video');
+      if (v && v.readyState >= 2 && v.videoWidth) {
+        var vw = v.videoWidth, vh = v.videoHeight, cw = vw * 0.9, ch = vh * 0.5;
+        canvas.width = cw; canvas.height = ch;
+        canvas.getContext('2d').drawImage(v, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, cw, ch);
+        flip = !flip;
+        var t = decode(canvas, flip);
+        if (t) { stopScan(); offLookup(t); return; }
+      }
+      tick();
+    }, 150);
+  }
+  function stopScan() { clearTimeout(timer); if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; } }
+
+  /* ---------- back-up ---------- */
+  function download(name, text, type) {
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type })); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  function csv() {
+    var rows = [['datum', 'maaltijd', 'product', 'gram'].concat(NUT.map(function (n) { return n.n + ' (' + n.u + ')'; }))];
+    Object.keys(S.log).sort().forEach(function (d) { S.log[d].e.forEach(function (e) { var n = entryN(e); rows.push([d, e.meal, e.name, e.g].concat(NUT.map(function (x) { return r(n[x.k], 2); }))); }); });
+    rows.push([]); rows.push(['datum', 'stappen', 'slaap (u)', 'water (ml)', 'stemming', 'klachten']);
+    Object.keys(S.log).sort().forEach(function (d) { var L = S.log[d]; rows.push([d, L.steps || '', L.sleep || '', L.w || '', L.mood || '', (L.sym || []).join(', ')]); });
+    download('bordje-dagboek.csv', '\ufeff' + rows.map(function (r2) { return r2.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(';'); }).join('\n'), 'text/csv');
+  }
+
+  /* ---------- acties ---------- */
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-a]'); if (!b) return;
+    var a = b.dataset.a, D;
+    switch (a) {
+      case 'steps': stepsSheet(); break;
+      case 'stepsave': D = getDay(day, true); D.steps = num($('sv').value); S.goals.steps = num($('sg').value) || 8000; save(); closeSheet(); break;
+      case 'sleep': sleepSheet(); break;
+      case 'sq': sqv = +b.dataset.v; Array.prototype.forEach.call($('sq').children, function (x) { x.classList.toggle('on', +x.dataset.v === sqv); }); break;
+      case 'sleepsave': D = getDay(day, true); D.sleep = num($('slv').value); if (sqv) D.sq = sqv; S.goals.sleep = num($('slg').value) || 8; save(); closeSheet(); break;
+      case 'cycle': cycleSheet(); break;
+      case 'perstart':
+        if (!S.cycle.periods.some(function (p) { return p.start === day; })) S.cycle.periods.push({ start: day, end: '' });
+        save(); cycleSheet(); break;
+      case 'perend':
+        var open = S.cycle.periods.filter(function (p) { return p.start <= day; }).sort(function (a, b) { return a.start < b.start ? 1 : -1; })[0];
+        if (open) { open.end = day; save(); } else toast('Zet eerst een begindatum'); cycleSheet(); break;
+      case 'perdel': S.cycle.periods = S.cycle.periods.filter(function (p) { return p.start !== b.dataset.v; }); save(); cycleSheet(); break;
+      case 'sym':
+        D = getDay(day, true); D.sym = D.sym || []; var si = D.sym.indexOf(b.dataset.v); if (si >= 0) D.sym.splice(si, 1); else D.sym.push(b.dataset.v);
+        save(); b.classList.toggle('on'); break;
+      case 'mood': D = getDay(day, true); D.mood = D.mood === b.dataset.v ? '' : b.dataset.v; save(); cycleSheet(); break;
+      case 'prev': day = addDays(day, -1); renderDay(); break;
+      case 'next': day = addDays(day, 1); renderDay(); break;
+      case 'close': closeSheet(); break;
+      case 'add': curMeal = b.dataset.meal; addSheet(); break;
+      case 'setmeal': curMeal = b.dataset.v; var q0 = $('q').value; addSheet(q0); break;
+      case 'water': D = getDay(day, true); D.w = Math.max(0, (D.w || 0) + (+b.dataset.v)); save(); renderDay(); break;
+      case 'copyprev':
+        D = getDay(day, true);
+        getDay(addDays(day, -1)).e.forEach(function (e) { var c = JSON.parse(JSON.stringify(e)); c.id = uid(); D.e.push(c); });
+        save(); renderDay(); break;
+      case 'range': range = +b.dataset.v; renderProgress(); break;
+      case 'pick': amountSheet(findFood(b.dataset.id)); break;
+      case 'pickoff': var f = offList[+b.dataset.i]; useOff(f); break;
+      case 'amtset': $('amt').value = b.dataset.v; amtPreview(); break;
+      case 'amtsave':
+        var g = num($('amt').value); if (g <= 0) { toast('Vul een hoeveelheid in'); break; }
+        D = getDay(day, true);
+        if (amountCtx.entry) { amountCtx.entry.g = g; amountCtx.entry.meal = $('meal').value; }
+        else {
+          var fd = amountCtx.f;
+          D.e.push({ id: uid(), meal: $('meal').value, name: fd.name, g: g, portion: fd.portion || 0, p: JSON.parse(JSON.stringify(fd.p)) });
+          S.recent = [fd.id].concat(S.recent.filter(function (x) { return x !== fd.id; })).slice(0, 20);
+        }
+        save(); closeSheet(); toast('Toegevoegd'); break;
+      case 'amtdel': D = getDay(day, true); D.e = D.e.filter(function (e) { return e !== amountCtx.entry; }); save(); closeSheet(); break;
+      case 'edit': var en = getDay(day).e.filter(function (e) { return e.id === b.dataset.id; })[0]; if (en) amountSheet(null, en); break;
+      case 'online': var qq = $('q').value.trim(); if (!qq) { toast('Typ eerst een zoekterm'); break; } offSearch(qq); break;
+      case 'scan': scanSheet(); break;
+      case 'codego': var c = $('codein').value.replace(/\D/g, ''); if (c.length < 8) { toast('Een barcode heeft 8 tot 13 cijfers'); break; } stopScan(); offLookup(c); break;
+      case 'quick': quickSheet(); break;
+      case 'quicksave':
+        D = getDay(day, true);
+        D.e.push({ id: uid(), meal: curMeal, name: $('qn').value || 'Snel toegevoegd', g: 100, p: { kcal: num($('qk').value), prot: num($('qp').value), carb: num($('qc').value), fat: num($('qf').value) } });
+        save(); closeSheet(); break;
+      case 'newfood': afterFood = null; foodForm(null); break;
+      case 'editfood': var ef = S.foods.filter(function (x) { return x.id === b.dataset.id; })[0]; if (ef && ef.r) { rec = null; recipeSheet(ef); } else foodForm(ef); break;
+      case 'foodsave': saveFood(b.dataset.id); break;
+      case 'fooddel': if (confirm('Dit product verwijderen? Het dagboek blijft zoals het was.')) { S.foods = S.foods.filter(function (x) { return x.id !== b.dataset.id; }); save(); closeSheet(); } break;
+      case 'newrecipe': rec = null; recipeSheet(null); break;
+      case 'recadd': keepRec(); recPicker(); break;
+      case 'recdel': keepRec(); rec.items.splice(+b.dataset.i, 1); recipeSheet(); break;
+      case 'recpick':
+        var rf = findFood(b.dataset.id); var gg = num(prompt('Hoeveel gram ' + rf.name + '?', rf.portion || 100)); if (gg > 0) rec.items.push({ name: rf.name, g: gg, p: rf.p }); recipeSheet(); break;
+      case 'reccancel': rec = null; closeSheet(); break;
+      case 'recsave':
+        keepRec(); if (!rec.name.trim()) { toast('Geef het recept een naam'); break; } if (!rec.items.length) { toast('Voeg ingrediënten toe'); break; }
+        var t = recTotals(), w = rec.weight || t.g, p = {};
+        NUT.forEach(function (n) { p[n.k] = t[n.k] / w * 100; });
+        var food = rec.id ? S.foods.filter(function (x) { return x.id === rec.id; })[0] : null;
+        if (!food) { food = { id: uid() }; S.foods.push(food); }
+        food.name = rec.name.trim(); food.p = p; food.portion = Math.round(w / rec.portions); food.r = { portions: rec.portions, items: rec.items };
+        rec = null; save(); toast('Recept opgeslagen'); closeSheet(); break;
+      case 'targets': targetsSheet(); break;
+      case 'targetsave': NUT.forEach(function (n) { S.targets[n.k] = num($('t_' + n.k).value); }); save(); closeSheet(); break;
+      case 'calc': calcSheet(); break;
+      case 'calcsave': calcSave(); break;
+      case 'measure': measureSheet(); break;
+      case 'measavesave':
+        var md = $('md').value, mw = num($('mw').value), mt = num($('mt').value);
+        if (mw > 0) S.weights[md] = mw; if (mt > 0) S.waist[md] = mt; save(); closeSheet(); break;
+      case 'fast': S.fast = { start: Date.now(), goal: +b.dataset.v }; save(); renderMore(); break;
+      case 'fastend': S.fast = null; save(); renderMore(); break;
+      case 'export': download('bordje-backup-' + ymd(new Date()) + '.json', JSON.stringify(S), 'application/json'); break;
+      case 'csv': csv(); break;
+      case 'import':
+        var inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+        inp.onchange = function () {
+          var file = inp.files[0]; if (!file) return;
+          var rd = new FileReader();
+          rd.onload = function () {
+            try { var d = JSON.parse(rd.result); if (!d.log || !d.targets) throw 0; if (!confirm('Dit vervangt alles in de app door de back-up. Doorgaan?')) return; S = d; save(); S = load(); toast('Back-up teruggezet'); render(); }
+            catch (e) { toast('Dit is geen geldige back-up'); }
+          };
+          rd.readAsText(file);
+        };
+        inp.click(); break;
+    }
+  });
+  function recPicker() {
+    openSheet(head('Ingrediënt kiezen') + '<input id="q" type="search" placeholder="Zoek een product" autocomplete="off"><div id="results" style="margin-top:10px"></div>', true);
+    $('q').oninput = rpResults; rpResults();
+    $('q').focus();
+  }
+  function rpResults() {
+    var q = $('q').value.trim(), list = q ? search(q) : S.recent.map(findFood).filter(Boolean);
+    $('results').innerHTML = list.map(function (f) { return '<button class="hit" data-a="recpick" data-id="' + f.id + '"><b>' + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g</small></button>'; }).join('') || '<div class="muted">Typ om te zoeken.</div>';
+  }
+  sheet.addEventListener('input', function (e) { if (e.target.id === 'q' && $('results') && !e.target.oninput) results(); if (e.target.id === 'amt') amtPreview(); if (e.target.id === 'amp' && amountCtx && amountCtx.por) { $('amt').value = r(num(e.target.value) * amountCtx.por, 1); var gp = num($('amt').value), pp = (amountCtx.entry || amountCtx.f).p; $('amtprev').innerHTML = '<div class="row sp"><b>' + fmt(pp.kcal * gp / 100) + ' kcal</b><span class="muted">E ' + fmt(pp.prot * gp / 100, 1) + ' · K ' + fmt(pp.carb * gp / 100, 1) + ' · V ' + fmt(pp.fat * gp / 100, 1) + ' g</span></div>'; } });
+
+  /* start */
+  setTimeout(loadNevo, 300); setTimeout(loadUsda, 900);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  render();
+  if (!S.profile && !Object.keys(S.log).length) { setTimeout(calcSheet, 300); }
+})();

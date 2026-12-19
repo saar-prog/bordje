@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bordje</title>
+<meta name="description" content="Voedingsdagboek met stappen, slaap en cyclus. Alles blijft op dit toestel.">
+<meta name="theme-color" content="#1f6f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bordje">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><h1 id="title">Bordje</h1></header>
+<main id="view" class="view" aria-live="polite"></main>
+<nav class="tabs" id="tabs">
+  <button data-tab="dag" class="on">Vandaag</button>
+  <button data-tab="voortgang">Voortgang</button>
+  <button data-tab="eigen">Eigen</button>
+  <button data-tab="meer">Meer</button>
+</nav>
+<section id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></section>
+<div id="toast" class="toast" hidden></div>
+<script src="lib/zxing.min.js"></script>
+<script src="foods.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
