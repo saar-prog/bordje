@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.10.0';
+  var VER = '1.11.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -261,8 +261,39 @@
     var h = '<div class="card"><h2>Gezondheid</h2>';
     h += '<div class="row sp"><span>🚶 Stappen</span><button class="btn alt sm" data-a="steps">' + (st ? fmt(st) : 'Invullen') + '</button></div>' + barHtml0(st / gs.steps);
     h += '<div class="row sp" style="margin-top:12px"><span>😴 Slaap</span><button class="btn alt sm" data-a="sleep">' + (sl ? fmt(sl, 1) + ' u' + (D.sq ? ' · ' + D.sq + '/5' : '') : 'Invullen') + '</button></div>' + barHtml0(sl / gs.sleep);
+    var bm = D.bm || [];
+    h += '<div class="row sp" style="margin-top:12px"><span>🚽 Ontlasting</span><button class="btn alt sm" data-a="bm">' + (bm.length ? bm.length + '× · type ' + bm.map(function (x) { return x.t; }).join(', ') : 'Invullen') + '</button></div>';
     h += '<div class="row sp" style="margin-top:12px"><span>🌸 Cyclus</span><button class="btn alt sm" data-a="cycle">Open</button></div><div class="muted">' + esc(cycleLine()) + (D.mood ? ' · stemming ' + D.mood : '') + '</div></div>';
     return h;
+  }
+  var BRISTOL = ['Harde keutels (obstipatie)', 'Worstvormig, klonterig', 'Worst met barstjes', 'Gladde worst (ideaal)', 'Zachte stukjes', 'Papperig', 'Waterig (diarree)'];
+  var DGSYM = ['Opgeblazen', 'Krampen', 'Gasvorming', 'Harde persing', 'Bloed gezien', 'Pijn'];
+  function bmSheet() {
+    var D = getDay(day), bm = D.bm || [], ds = D.dg || [];
+    var h = head('Ontlasting') + '<div class="muted">Kies het type (Bristol-schaal) en tik op Toevoegen. Meerdere keren per dag kan. Geen keer geweest? Dan laat je het leeg, dat zie je terug bij Voortgang.</div>';
+    h += '<label>Type</label><div class="chips" id="bmt">' + BRISTOL.map(function (x, i) { return '<button class="chip' + (i === 3 ? ' on' : '') + '" data-a="bmpick" data-v="' + (i + 1) + '">' + (i + 1) + '</button>'; }).join('') + '</div><div class="muted" id="bmd">' + BRISTOL[3] + '</div>';
+    h += '<button class="btn full" style="margin-top:12px" data-a="bmadd">Toevoegen op ' + esc(dayName(day).toLowerCase()) + '</button>';
+    if (bm.length) h += '<h2 style="margin-top:18px">Genoteerd</h2>' + bm.map(function (x, i) { return '<div class="row sp" style="padding:8px 0;border-top:1px solid var(--line)"><span>Type ' + x.t + ' · ' + BRISTOL[x.t - 1] + '</span><button class="btn alt sm" data-a="bmdel" data-v="' + i + '">Weg</button></div>'; }).join('');
+    h += '<h2 style="margin-top:18px">Klachten</h2><div class="chips">' + DGSYM.map(function (s) { return '<button class="chip' + (ds.indexOf(s) >= 0 ? ' on' : '') + '" data-a="dgsym" data-v="' + s + '">' + s + '</button>'; }).join('') + '</div>';
+    h += '<div class="msg" style="margin-top:14px">Bloed in de ontlasting, aanhoudende pijn of veranderingen die weken duren: bespreek het met je huisarts. Deze app geeft geen medisch advies.</div>';
+    openSheet(h);
+  }
+  var bmType = 4;
+  function bmAdvice() {
+    var days = []; for (var i = 0; i < 14; i++) days.push(addDays(day, -i));
+    var logged = days.filter(function (d) { return S.log[d] && ((S.log[d].e && S.log[d].e.length) || S.log[d].bm); });
+    var n = logged.length, cnt = 0, hard = 0, soft = 0, tot = 0;
+    logged.forEach(function (d) { (getDay(d).bm || []).forEach(function (x) { tot++; if (x.t <= 2) hard++; if (x.t >= 6) soft++; }); if ((getDay(d).bm || []).length) cnt++; });
+    var gap = 0; for (var j = 0; j < days.length; j++) { var L = S.log[days[j]]; if (j === 0 && !(L && L.bm && L.bm.length)) continue; if (L && L.bm && L.bm.length) break; gap++; }
+    var fib = 0, fd = 0; logged.forEach(function (d) { var t = totals(d); if (t.kcal > 300) { fib += t.fiber; fd++; } });
+    fib = fd ? fib / fd : 0;
+    var wat = 0, wd = 0; logged.forEach(function (d) { if (S.log[d].w) { wat += S.log[d].w; wd++; } }); wat = wd ? wat / wd : 0;
+    var t = ['Afgelopen 14 dagen: ontlasting op ' + cnt + ' van ' + n + ' gelogde dagen' + (fd ? ', gemiddeld ' + fmt(fib) + ' g vezels en ' + (wd ? fmt(wat / 1000, 1) + ' l vocht' : 'geen vocht gelogd') + ' per dag.' : '.')];
+    if (gap >= 3) t.push('Al ' + gap + ' dagen geen ontlasting gelogd. Vezels (peulvruchten, havermout, fruit met schil), water en bewegen helpen vaak. Duurt het langer dan een paar dagen of heb je pijn: bel de huisarts.');
+    if (tot >= 3 && hard / tot >= 0.4) t.push('Veel type 1 of 2 (hard). Meestal te weinig vezels of vocht; doel ruwweg 25 tot 30 g vezels en 1,5 tot 2 l vocht.');
+    if (tot >= 3 && soft / tot >= 0.4) t.push('Veel type 6 of 7 (los). Kijk of het samenvalt met bepaalde producten, veel koffie of zoetstoffen.');
+    if (fd && fib < 20) t.push('Je vezelinname is gemiddeld laag voor je spijsvertering. Bouw rustig op, anders krijg je meer gas.');
+    return t;
   }
   function stepsSheet() {
     var D = getDay(day);
@@ -480,6 +511,7 @@
     h += '<div class="card"><h2>Eiwit per dag</h2>' + barChart(tots.map(function (t) { return t.prot; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.prot, '#A84A25') + '<div class="muted">Gemiddeld ' + fmt(avg.prot) + ' g.</div></div>';
     h += '<div class="card"><h2>Stappen per dag</h2>' + barChart(days.map(function (d) { return getDay(d).steps || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.steps, '#3B2A20') + '</div>';
     h += '<div class="card"><h2>Slaap per dag</h2>' + barChart(days.map(function (d) { return getDay(d).sleep || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.sleep, '#E2A72E') + '</div>';
+    h += '<div class="card"><h2>Spijsvertering</h2>' + barChart(days.map(function (d) { return (getDay(d).bm || []).length; }), [dayShort(days[0]), dayShort(days[days.length - 1])], 0, '#4F6B3D') + bmAdvice().map(function (x) { return '<p class="muted">' + esc(x) + '</p>'; }).join('') + '</div>';
     h += '<div class="card"><h2>Training: verbrande kcal</h2>' + barChart(days.map(burned), [dayShort(days[0]), dayShort(days[days.length - 1])], 0, '#A84A25') + '<div class="muted">' + days.filter(function (d) { return burned(d) > 0; }).length + ' trainingsdagen in deze periode.</div></div>';
     var wp = Object.keys(S.weights).sort().map(function (d) { return { t: parse(d).getTime(), v: S.weights[d] }; });
     h += '<div class="card"><div class="row sp"><h2 style="margin:0">Gewicht</h2><button class="btn sm" data-a="measure">Meting</button></div>' + lineChart(wp.slice(-60), 'kg') + '</div>';
@@ -1013,8 +1045,8 @@
   function csv() {
     var rows = [['datum', 'maaltijd', 'product', 'gram'].concat(NUT.map(function (n) { return n.n + ' (' + n.u + ')'; }))];
     Object.keys(S.log).sort().forEach(function (d) { S.log[d].e.forEach(function (e) { var n = entryN(e); rows.push([d, e.meal, e.name, e.g].concat(NUT.map(function (x) { return r(n[x.k], 2); }))); }); });
-    rows.push([]); rows.push(['datum', 'stappen', 'slaap (u)', 'water (ml)', 'stemming', 'klachten', 'training', 'verbrand (kcal)']);
-    Object.keys(S.log).sort().forEach(function (d) { var L = S.log[d]; rows.push([d, L.steps || '', L.sleep || '', L.w || '', L.mood || '', (L.sym || []).join(', '), (L.tr || []).map(function (t) { return t.type + ' ' + t.min + ' min'; }).join(', '), (L.tr || []).reduce(function (a, t) { return a + (t.kcal || 0); }, 0) || '']); });
+    rows.push([]); rows.push(['datum', 'stappen', 'slaap (u)', 'water (ml)', 'stemming', 'klachten', 'training', 'verbrand (kcal)', 'ontlasting (types)', 'spijsvertering klachten']);
+    Object.keys(S.log).sort().forEach(function (d) { var L = S.log[d]; rows.push([d, L.steps || '', L.sleep || '', L.w || '', L.mood || '', (L.sym || []).join(', '), (L.tr || []).map(function (t) { return t.type + ' ' + t.min + ' min'; }).join(', '), (L.tr || []).reduce(function (a, t) { return a + (t.kcal || 0); }, 0) || '', (L.bm || []).map(function (x) { return x.t; }).join(' '), (L.dg || []).join(', ')]); });
     download('bordje-dagboek.csv', '\ufeff' + rows.map(function (r2) { return r2.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(';'); }).join('\n'), 'text/csv');
   }
 
@@ -1080,6 +1112,11 @@
       case 'sym':
         D = getDay(day, true); D.sym = D.sym || []; var si = D.sym.indexOf(b.dataset.v); if (si >= 0) D.sym.splice(si, 1); else D.sym.push(b.dataset.v);
         save(); b.classList.toggle('on'); break;
+      case 'bm': bmType = 4; bmSheet(); break;
+      case 'bmpick': bmType = +b.dataset.v; Array.prototype.forEach.call($('bmt').children, function (x) { x.classList.toggle('on', +x.dataset.v === bmType); }); $('bmd').textContent = BRISTOL[bmType - 1]; break;
+      case 'bmadd': D = getDay(day, true); D.bm = D.bm || []; D.bm.push({ t: bmType }); save(); bmSheet(); break;
+      case 'bmdel': D = getDay(day, true); D.bm.splice(+b.dataset.v, 1); if (!D.bm.length) delete D.bm; save(); bmSheet(); break;
+      case 'dgsym': D = getDay(day, true); D.dg = D.dg || []; var di = D.dg.indexOf(b.dataset.v); if (di >= 0) D.dg.splice(di, 1); else D.dg.push(b.dataset.v); save(); b.classList.toggle('on'); break;
       case 'mood': D = getDay(day, true); D.mood = D.mood === b.dataset.v ? '' : b.dataset.v; save(); cycleSheet(); break;
       case 'prev': day = addDays(day, -1); renderDay(); break;
       case 'next': day = addDays(day, 1); renderDay(); break;
