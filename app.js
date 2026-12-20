@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.12.0';
+  var VER = '1.12.1';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -625,7 +625,7 @@
       '<div class="chips">' + MEALS.map(function (m) { return '<button class="chip' + (m[0] === curMeal ? ' on' : '') + '" data-a="setmeal" data-v="' + m[0] + '">' + m[1] + '</button>'; }).join('') + '</div>' +
       '<input id="q" type="search" placeholder="Zoek een product" value="' + esc(q) + '" autocomplete="off">' +
       '<div class="row" style="margin:10px 0"><button class="btn grow" data-a="scan">📷 Scan barcode</button><button class="btn alt grow" data-a="online">Zoek online</button></div>' +
-      '<div class="row" style="margin-bottom:12px"><button class="btn alt sm grow" data-a="quick">Snel calorieën</button><button class="btn alt sm grow" data-a="newfood">Eigen product</button><button class="btn alt sm grow" data-a="newrecipe">Recept</button><button class="btn alt sm grow" data-a="newsupp">💊 Supplement</button></div>' +
+      '<div class="g2" style="margin-bottom:12px"><button class="btn alt sm grow" data-a="quick">Snel calorieën</button><button class="btn alt sm grow" data-a="newfood">Eigen product</button><button class="btn alt sm grow" data-a="newrecipe">Recept</button><button class="btn alt sm grow" data-a="newsupp">💊 Supplement</button></div>' +
       '<div id="results"></div>';
     openSheet(h);
     results();
