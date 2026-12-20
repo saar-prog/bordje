@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.9.0';
+  var VER = '1.9.1';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -403,8 +403,10 @@
       h += '<div class="row" style="margin-top:8px"><button class="btn alt sm grow" data-a="add" data-meal="' + m[0] + '">+ Toevoegen</button><button class="btn alt sm" data-a="copy" data-meal="' + m[0] + '">Kopieer…</button></div></div>';
     });
 
-    h += '<div class="card"><div class="row sp"><h2 style="margin:0">Water</h2><b>' + fmt((D.w || 0) / 1000, 2) + ' l</b></div><div class="row" style="margin-top:10px">' +
-      '<button class="btn alt sm grow" data-a="water" data-v="250">+ glas</button><button class="btn alt sm grow" data-a="water" data-v="500">+ fles</button><button class="btn alt sm" data-a="water" data-v="-250">−</button></div></div>';
+    var wg = S.goals.water || 2000, bots = S.goals.bottles || [{ n: 'Glas', ml: 250 }, { n: 'Fles', ml: 500 }];
+    h += '<div class="card"><div class="row sp"><h2 style="margin:0">Water</h2><b>' + fmt((D.w || 0) / 1000, 2) + ' / ' + fmt(wg / 1000, 1) + ' l</b></div>' + barHtml0((D.w || 0) / wg) +
+      '<div class="chips" style="margin-top:10px">' + bots.map(function (x) { return '<button class="chip" data-a="water" data-v="' + x.ml + '">+ ' + esc(x.n) + ' (' + fmt(x.ml) + ')</button>'; }).join('') +
+      '<button class="chip" data-a="watermore">Eigen hoeveelheid…</button><button class="chip" data-a="water" data-v="-250">−</button></div></div>';
 
     h += trainCard(D);
     h += healthCard(D);
@@ -780,6 +782,19 @@
     openSheet(h);
   }
 
+
+  function waterSheet() {
+    var bots = S.goals.bottles || [{ n: 'Glas', ml: 250 }, { n: 'Fles', ml: 500 }], D = getDay(day);
+    openSheet(head('Water') + '<div class="muted">Vandaag: ' + fmt((D.w || 0)) + ' ml</div>' +
+      '<label for="wml">Hoeveelheid (ml) toevoegen</label><div class="row"><input id="wml" type="number" inputmode="numeric" placeholder="bijv. 887"><button class="btn" data-a="wadd">Toevoegen</button></div>' +
+      '<div class="muted" style="margin-top:6px">Negatief getal haalt water weg (bijv. -250).</div>' +
+      '<h2 style="margin-top:18px">Mijn flessen en glazen</h2><div class="muted">Bewaar je vaste bidon of glas als knop op het scherm Vandaag.</div>' +
+      bots.map(function (x, i) { return '<div class="entry"><span>' + esc(x.n) + '<small>' + fmt(x.ml) + ' ml</small></span><button class="btn alt sm" data-a="botdel" data-i="' + i + '">✕</button></div>'; }).join('') +
+      '<div class="two" style="margin-top:8px"><div><label for="bn">Naam</label><input id="bn" placeholder="bijv. Stanley"></div><div><label for="bm">Inhoud (ml)</label><input id="bm" type="number" inputmode="numeric" placeholder="887"></div></div>' +
+      '<button class="btn alt full" style="margin-top:8px" data-a="botadd">Opslaan als knop</button>' +
+      '<label for="wgoal" style="margin-top:16px">Dagdoel water (ml)</label><input id="wgoal" type="number" inputmode="numeric" value="' + (S.goals.water || 2000) + '"><button class="btn alt full" style="margin-top:8px" data-a="wgoal">Doel opslaan</button>');
+  }
+
   /* recepten */
   var rec = null;
   function recipeSheet(f) {
@@ -1044,6 +1059,11 @@
         var tod = getDay(cp.to, true), cnt = 0;
         getDay(cp.from).e.forEach(function (e) { if (!cp.sel[e.id]) return; var c = JSON.parse(JSON.stringify(e)); c.id = uid(); if (cp.tomeal !== 'same') c.meal = cp.tomeal; tod.e.push(c); cnt++; });
         save(); day = cp.to; cp = null; closeSheet(); toast(cnt + ' toegevoegd'); break;
+      case 'watermore': waterSheet(); break;
+      case 'wadd': var wv = num($('wml').value); if (!wv) { toast('Vul een aantal ml in'); break; } D = getDay(day, true); D.w = Math.max(0, (D.w || 0) + wv); save(); closeSheet(); break;
+      case 'botadd': var bnm = $('bn').value.trim(), bml = num($('bm').value); if (!bnm || !(bml > 0)) { toast('Vul een naam en inhoud in'); break; } S.goals.bottles = (S.goals.bottles || [{ n: 'Glas', ml: 250 }, { n: 'Fles', ml: 500 }]).concat([{ n: bnm, ml: bml }]); save(); waterSheet(); break;
+      case 'botdel': S.goals.bottles = (S.goals.bottles || [{ n: 'Glas', ml: 250 }, { n: 'Fles', ml: 500 }]).filter(function (x, i) { return i !== +b.dataset.i; }); save(); waterSheet(); break;
+      case 'wgoal': S.goals.water = num($('wgoal').value) || 2000; save(); toast('Opgeslagen'); break;
       case 'steps': stepsSheet(); break;
       case 'stepsave': D = getDay(day, true); D.steps = num($('sv').value); S.goals.steps = num($('sg').value) || 8000; save(); closeSheet(); break;
       case 'sleep': sleepSheet(); break;
