@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.11.0';
+  var VER = '1.12.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -55,6 +55,7 @@
     Object.keys(dt).forEach(function (k) { if (d.targets[k] == null) d.targets[k] = dt[k]; });
     d.fast = d.fast || null;
     d.recent = d.recent || [];
+    d.rep = d.rep || []; /* terugkerende items */
     d.goals = d.goals || { steps: 8000, sleep: 8 };
     if (d.goals.burn == null) d.goals.burn = 0.5; /* aandeel verbrande kcal dat extra eetruimte geeft */
     d.cycle = d.cycle || { periods: [] }; /* {start,end} */
@@ -289,7 +290,7 @@
     fib = fd ? fib / fd : 0;
     var wat = 0, wd = 0; logged.forEach(function (d) { if (S.log[d].w) { wat += S.log[d].w; wd++; } }); wat = wd ? wat / wd : 0;
     var t = ['Afgelopen 14 dagen: ontlasting op ' + cnt + ' van ' + n + ' gelogde dagen' + (fd ? ', gemiddeld ' + fmt(fib) + ' g vezels en ' + (wd ? fmt(wat / 1000, 1) + ' l vocht' : 'geen vocht gelogd') + ' per dag.' : '.')];
-    if (gap >= 3) t.push('Al ' + gap + ' dagen geen ontlasting gelogd. Vezels (peulvruchten, havermout, fruit met schil), water en bewegen helpen vaak. Duurt het langer dan een paar dagen of heb je pijn: bel de huisarts.');
+    if (gap >= 3 && tot > 0) t.push('Al ' + gap + ' dagen geen ontlasting gelogd. Vezels (peulvruchten, havermout, fruit met schil), water en bewegen helpen vaak. Duurt het langer dan een paar dagen of heb je pijn: bel de huisarts.');
     if (tot >= 3 && hard / tot >= 0.4) t.push('Veel type 1 of 2 (hard). Meestal te weinig vezels of vocht; doel ruwweg 25 tot 30 g vezels en 1,5 tot 2 l vocht.');
     if (tot >= 3 && soft / tot >= 0.4) t.push('Veel type 6 of 7 (los). Kijk of het samenvalt met bepaalde producten, veel koffie of zoetstoffen.');
     if (fd && fib < 20) t.push('Je vezelinname is gemiddeld laag voor je spijsvertering. Bouw rustig op, anders krijg je meer gas.');
@@ -415,7 +416,27 @@
     return '<div class="bar ' + cls + '"><i style="width:' + Math.min(100, p * 100) + '%"></i></div>';
   }
 
+  var WD = [[1, 'Ma'], [2, 'Di'], [3, 'Wo'], [4, 'Do'], [5, 'Vr'], [6, 'Za'], [0, 'Zo']];
+  function applyRep(d) {
+    if (!S.rep.length || d > ymd(new Date())) return;
+    var wd = parse(d).getDay(), D = null;
+    S.rep.forEach(function (r) {
+      if (r.from > d || r.wd.indexOf(wd) < 0) return;
+      D = getDay(d, true); D.ra = D.ra || [];
+      if (D.ra.indexOf(r.id) >= 0) return;
+      D.ra.push(r.id);
+      D.e.push({ id: uid(), meal: r.meal, name: r.name, g: r.g, portion: r.portion, unit: r.unit, supp: r.supp, each: r.each, p: JSON.parse(JSON.stringify(r.p)), rep: r.id });
+      save();
+    });
+  }
+  var repWd = [1, 2, 3, 4, 5, 6, 0];
+  function repSheet() {
+    var en = amountCtx.entry;
+    repWd = [1, 2, 3, 4, 5, 6, 0];
+    openSheet(head('Herhalen') + '<div class="muted">' + esc(en.name) + ' wordt op de gekozen dagen automatisch bij ' + esc((MEALS.filter(function (m) { return m[0] === en.meal; })[0] || ['', ''])[1].toLowerCase()) + ' gezet, met deze hoeveelheid. Je kunt het per dag nog aanpassen of weghalen.</div><label>Op welke dagen?</label><div class="chips" id="repd">' + WD.map(function (w) { return '<button class="chip on" data-a="repday" data-v="' + w[0] + '">' + w[1] + '</button>'; }).join('') + '</div><button class="btn full" style="margin-top:14px" data-a="repsave">Elke gekozen dag herhalen</button>');
+  }
   function renderDay() {
+    applyRep(day);
     var D = getDay(day), T = totals(day), kt = S.targets.kcal || 0;
     var bu = burned(day), credit = bu * (S.goals.burn || 0), left = kt + credit - T.kcal;
     var h = '<div class="date"><button data-a="prev" aria-label="Vorige dag">‹</button><b>' + esc(dayName(day)) + '</b><button data-a="next" aria-label="Volgende dag">›</button></div>';
@@ -429,7 +450,7 @@
       var kc = es.reduce(function (a, e) { return a + (e.p.kcal || 0) * e.g / 100; }, 0);
       h += '<div class="card meal"><div class="row sp"><h3>' + m[1] + '</h3><span class="muted">' + (es.length ? fmt(kc) + ' kcal' : '') + '</span></div>';
       es.forEach(function (e) {
-        h += '<button class="entry" data-a="edit" data-id="' + e.id + '"><span>' + esc(e.name) + '<small>' + (e.supp || e.each ? fmt(e.g, 2) + ' × ' + esc(e.unit || 'tablet') : (e.portion ? fmt(e.g / e.portion, 1) + ' × ' + esc(unitOf(e)) + ' · ' : '') + fmt(e.g) + ' g') + (e.supp ? ' · ' + esc(microLine(e.p, e.g / 100, 3)) : '') + '</small></span><b>' + (e.supp ? '💊' : fmt((e.p.kcal || 0) * e.g / 100, (e.p.kcal || 0) * e.g / 100 < 10 ? 1 : 0)) + '</b></button>';
+        h += '<button class="entry" data-a="edit" data-id="' + e.id + '"><span>' + esc(e.name) + '<small>' + (e.rep ? '🔁 ' : '') + (e.supp || e.each ? fmt(e.g, 2) + ' × ' + esc(e.unit || 'tablet') : (e.portion ? fmt(e.g / e.portion, 1) + ' × ' + esc(unitOf(e)) + ' · ' : '') + fmt(e.g) + ' g') + (e.supp ? ' · ' + esc(microLine(e.p, e.g / 100, 3)) : '') + '</small></span><b>' + (e.supp ? '💊' : fmt((e.p.kcal || 0) * e.g / 100, (e.p.kcal || 0) * e.g / 100 < 10 ? 1 : 0)) + '</b></button>';
       });
       h += '<div class="row" style="margin-top:8px"><button class="btn alt sm grow" data-a="add" data-meal="' + m[0] + '">+ Toevoegen</button><button class="btn alt sm" data-a="copy" data-meal="' + m[0] + '">Kopieer…</button></div></div>';
     });
@@ -491,30 +512,57 @@
     s += '<text x="0" y="' + (H + 14) + '" font-size="10" fill="currentColor" opacity=".6">' + labels[0] + '</text><text x="' + W + '" y="' + (H + 14) + '" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">' + labels[labels.length - 1] + '</text></svg>';
     return s;
   }
-  function lineChart(pts, unit) {
+  function lineChart(pts, unit, trend) {
     if (pts.length < 2) return '<div class="muted">Voer minstens twee metingen in voor een grafiek.</div>';
     var W = 320, H = 130, xs = pts.map(function (p) { return p.t; }), ys = pts.map(function (p) { return p.v; });
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys) - 0.5, y1 = Math.max.apply(null, ys) + 0.5;
     var px = function (t) { return 8 + (t - x0) / (x1 - x0 || 1) * (W - 16); }, py = function (v) { return H - 6 - (v - y0) / (y1 - y0 || 1) * (H - 14); };
     var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + (H + 18) + '"><polyline fill="none" stroke="#4F6B3D" stroke-width="3" stroke-linejoin="round" points="' + pts.map(function (p) { return px(p.t) + ',' + py(p.v); }).join(' ') + '"/>';
     pts.forEach(function (p) { s += '<circle cx="' + px(p.t) + '" cy="' + py(p.v) + '" r="3.5" fill="#4F6B3D"/>'; });
+    if (trend) {
+      var tr = pts.map(function (p) { var w = pts.filter(function (q) { return q.t <= p.t && q.t > p.t - 7 * 864e5; }); return { t: p.t, v: w.reduce(function (m, q) { return m + q.v; }, 0) / w.length }; });
+      s = s.replace(/fill="#4F6B3D"\/>/g, 'fill="#9CAF88"/>').replace('stroke="#4F6B3D" stroke-width="3"', 'stroke="#D7DFCF" stroke-width="2"');
+      s += '<polyline fill="none" stroke="#A84A25" stroke-width="3.5" stroke-linejoin="round" points="' + tr.map(function (p) { return px(p.t) + ',' + py(p.v); }).join(' ') + '"/>';
+    }
     s += '<text x="0" y="' + (H + 14) + '" font-size="10" fill="currentColor" opacity=".6">' + fmt(ys[0], 1) + ' ' + unit + '</text><text x="' + W + '" y="' + (H + 14) + '" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">' + fmt(ys[ys.length - 1], 1) + ' ' + unit + '</text></svg>';
     return s;
+  }
+  function weekGoals() {
+    var days = lastDays(7), goals = [['prot', 'Eiwit'], ['fiber', 'Vezels']];
+    var h = '<div class="card"><h2>Deze week op doel</h2>';
+    goals.forEach(function (g) {
+      var tg = S.targets[g.k || g[0]], ok = 0, str = 0, dots = '';
+      days.forEach(function (d) {
+        var lg = getDay(d).e.length >= 2, hit = lg && totals(d)[g[0]] >= 0.9 * tg;
+        if (hit) ok++;
+        dots += '<span style="display:inline-block;width:26px;height:26px;border-radius:50%;margin-right:4px;text-align:center;line-height:26px;font-size:13px;' + (hit ? 'background:var(--olijf);color:#fff' : lg ? 'border:2px solid var(--terracotta);color:var(--terracotta)' : 'border:2px dashed var(--rand);color:var(--muted)') + '">' + (hit ? '✓' : lg ? '✗' : '·') + '</span>';
+      });
+      for (var i = 6; i >= 0; i--) { var dd = days[i], l2 = getDay(dd).e.length >= 2; if (i === 6 && !l2) continue; if (l2 && totals(dd)[g[0]] >= 0.9 * tg) str++; else break; }
+      h += '<div style="margin:8px 0"><div class="row sp"><b>' + g[1] + '</b><span class="muted">' + ok + ' van 7 dagen' + (str >= 2 ? ' · reeks van ' + str : '') + '</span></div><div style="margin-top:4px">' + dots + '</div></div>';
+    });
+    return h + '<div class="muted">✓ = minstens 90% van je doel (' + fmt(S.targets.prot) + ' g eiwit, ' + fmt(S.targets.fiber) + ' g vezels). Een lege stip betekent dat die dag niet (genoeg) is gelogd.</div></div>';
   }
   function renderProgress() {
     var days = lastDays(range), logged = days.filter(function (d) { return getDay(d).e.length; });
     var tots = days.map(totals);
     var h = '<div class="chips">' + [7, 14, 30, 90].map(function (n) { return '<button class="chip' + (n === range ? ' on' : '') + '" data-a="range" data-v="' + n + '">' + n + ' dagen</button>'; }).join('') + '</div>';
     var avg = {}; NUT.forEach(function (n) { avg[n.k] = logged.length ? logged.reduce(function (a, d) { return a + totals(d)[n.k]; }, 0) / logged.length : 0; });
+    h += weekGoals();
     h += '<div class="card"><h2>Calorieën per dag</h2>' + barChart(tots.map(function (t) { return t.kcal; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.kcal, '#4F6B3D') +
-      '<div class="muted">Gemiddeld ' + fmt(avg.kcal) + ' kcal op ' + logged.length + ' van ' + range + ' dagen met gegevens. Oranje lijn = doel.</div></div>';
+      '<div class="muted">Gemiddeld ' + fmt(avg.kcal) + ' kcal op ' + logged.length + ' van ' + range + ' dagen met gegevens. Gestreepte lijn = doel.</div></div>';
     h += '<div class="card"><h2>Eiwit per dag</h2>' + barChart(tots.map(function (t) { return t.prot; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.prot, '#A84A25') + '<div class="muted">Gemiddeld ' + fmt(avg.prot) + ' g.</div></div>';
     h += '<div class="card"><h2>Stappen per dag</h2>' + barChart(days.map(function (d) { return getDay(d).steps || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.steps, '#3B2A20') + '</div>';
     h += '<div class="card"><h2>Slaap per dag</h2>' + barChart(days.map(function (d) { return getDay(d).sleep || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.sleep, '#E2A72E') + '</div>';
     h += '<div class="card"><h2>Spijsvertering</h2>' + barChart(days.map(function (d) { return (getDay(d).bm || []).length; }), [dayShort(days[0]), dayShort(days[days.length - 1])], 0, '#4F6B3D') + bmAdvice().map(function (x) { return '<p class="muted">' + esc(x) + '</p>'; }).join('') + '</div>';
     h += '<div class="card"><h2>Training: verbrande kcal</h2>' + barChart(days.map(burned), [dayShort(days[0]), dayShort(days[days.length - 1])], 0, '#A84A25') + '<div class="muted">' + days.filter(function (d) { return burned(d) > 0; }).length + ' trainingsdagen in deze periode.</div></div>';
     var wp = Object.keys(S.weights).sort().map(function (d) { return { t: parse(d).getTime(), v: S.weights[d] }; });
-    h += '<div class="card"><div class="row sp"><h2 style="margin:0">Gewicht</h2><button class="btn sm" data-a="measure">Meting</button></div>' + lineChart(wp.slice(-60), 'kg') + '</div>';
+    var wtxt = '';
+    if (wp.length >= 2) {
+      var tn = function (t) { var w = wp.filter(function (q) { return q.t <= t && q.t > t - 7 * 864e5; }); return w.length ? w.reduce(function (m, q) { return m + q.v; }, 0) / w.length : null; };
+      var tNow = tn(wp[wp.length - 1].t), tOld = tn(wp[wp.length - 1].t - 14 * 864e5);
+      wtxt = '<div class="muted">Trend (7-daags gemiddelde, rode lijn): ' + fmt(tNow, 1) + ' kg' + (tOld != null ? ', ' + (tNow - tOld > 0 ? '+' : '') + fmt(tNow - tOld, 1) + ' kg in 2 weken' : '') + '. De losse weging schommelt door vocht, zout en je cyclus; kijk dus naar de trend.</div>';
+    }
+    h += '<div class="card"><div class="row sp"><h2 style="margin:0">Gewicht</h2><button class="btn sm" data-a="measure">Meting</button></div>' + lineChart(wp.slice(-60), 'kg', true) + wtxt + '</div>';
     var wa = Object.keys(S.waist).sort().map(function (d) { return { t: parse(d).getTime(), v: S.waist[d] }; });
     if (wa.length) h += '<div class="card"><h2>Tailleomtrek</h2>' + lineChart(wa.slice(-60), 'cm') + '</div>';
     h += '<div class="card"><h2>Gemiddelde per voedingsstof</h2><div class="muted">Als % van je doel, over de dagen met gegevens. Tik op een voedingsstof om te zien welke producten het meest bijdroegen.</div>';
@@ -539,6 +587,7 @@
     view.innerHTML =
       '<div class="card"><h2>Mijn doel</h2><div class="muted">' + fmt(t.kcal) + ' kcal · ' + fmt(t.prot) + ' g eiwit' + (S.profile ? ' · ' + esc(S.profile.goalName) : '') + '</div>' +
       '<div class="row" style="margin-top:10px"><button class="btn grow" data-a="calc">Doel berekenen</button><button class="btn alt grow" data-a="targets">Doelen aanpassen</button></div></div>' +
+      '<div class="card"><h2>Terugkerende items</h2>' + (S.rep.length ? S.rep.map(function (r) { return '<div class="row sp" style="padding:8px 0;border-top:1px solid var(--line)"><span>🔁 ' + esc(r.name) + '<small class="muted" style="display:block">' + (r.wd.length === 7 ? 'elke dag' : WD.filter(function (w) { return r.wd.indexOf(w[0]) >= 0; }).map(function (w) { return w[1]; }).join(' ')) + ' · ' + esc((MEALS.filter(function (m) { return m[0] === r.meal; })[0] || ['', ''])[1].toLowerCase()) + '</small></span><button class="btn alt sm" data-a="repdel" data-v="' + r.id + '">Stop</button></div>'; }).join('') : '<div class="muted">Open een product in je dagboek en kies Herhalen, bijvoorbeeld je supplementen of koffie met melk. Daarna staat het er elke gekozen dag vanzelf in.</div>') + '</div>' +
       '<div class="card"><h2>Training telt mee</h2><div class="muted">Hoeveel van je verbrande calorieën mag je extra eten? Schattingen zijn vaak te hoog, dus de helft is een veilige keuze bij afvallen.</div><div class="chips">' + [[0, 'Niet'], [0.5, 'Voor de helft'], [1, 'Volledig']].map(function (o) { return '<button class="chip' + (S.goals.burn === o[0] ? ' on' : '') + '" data-a="burn" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="card"><h2>App bijwerken</h2><div class="muted">Versie ' + VER + '. Als je een nieuwe functie mist: tik hieronder. Je gegevens blijven bewaard.</div><button class="btn alt full" style="margin-top:10px" data-a="refresh">Nu bijwerken</button></div>' +
       '<div class="card"><h2>Voorkeursbron voor zoeken</h2><div class="muted">NEVO is Nederlands (RIVM). USDA is Amerikaans en wordt ook door Cronometer gebruikt. Waarden kunnen verschillen: aalbessen zijn 36 kcal in NEVO en 56 in USDA. Je ziet beide in de resultaten, de voorkeursbron staat bovenaan.</div><div class="chips">' + [['nevo', 'NEVO eerst'], ['usda', 'USDA eerst']].map(function (o) { return '<button class="chip' + ((S.goals.src || 'nevo') === o[0] ? ' on' : '') + '" data-a="src" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
@@ -614,7 +663,7 @@
     var h = head(esc(entry ? entry.name : f.name)) + block +
       '<div class="card" id="amtprev"></div>' +
       (entry ? '' : '<label for="meal">Maaltijd</label>') + '<select id="meal"' + (entry ? '' : '') + '>' + MEALS.map(function (m) { return '<option value="' + m[0] + '"' + (m[0] === (entry ? entry.meal : curMeal) ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>' +
-      '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="amtsave">' + (entry ? 'Opslaan' : 'Toevoegen') + '</button>' + (entry ? '<button class="btn bad" data-a="amtdel">Verwijder</button>' : '') + '</div>';
+      '<div class="row" style="margin-top:14px"><button class="btn grow" data-a="amtsave">' + (entry ? 'Opslaan' : 'Toevoegen') + '</button>' + (entry ? '<button class="btn bad" data-a="amtdel">Verwijder</button>' : '') + '</div>' + (entry ? '<button class="btn alt full" style="margin-top:10px" data-a="amtrep">🔁 Herhalen op vaste dagen</button>' : '');
     openSheet(h);
     amtPreview();
   }
@@ -1142,6 +1191,14 @@
           S.recent = [fd.id].concat(S.recent.filter(function (x) { return x !== fd.id; })).slice(0, 20);
         }
         save(); closeSheet(); toast('Toegevoegd'); break;
+      case 'amtrep': repSheet(); break;
+      case 'repday': var wv = +b.dataset.v, wi = repWd.indexOf(wv); if (wi >= 0) repWd.splice(wi, 1); else repWd.push(wv); b.classList.toggle('on'); break;
+      case 'repsave':
+        if (!repWd.length) { toast('Kies minstens één dag'); break; }
+        var re = amountCtx.entry, rid = uid(); D = getDay(day, true); D.ra = D.ra || []; D.ra.push(rid); re.rep = rid;
+        S.rep.push({ id: rid, meal: re.meal, name: re.name, g: re.g, portion: re.portion, unit: re.unit, supp: re.supp, each: re.each, p: JSON.parse(JSON.stringify(re.p)), wd: repWd.slice(), from: day });
+        save(); closeSheet(); toast('Wordt herhaald'); renderDay(); break;
+      case 'repdel': S.rep = S.rep.filter(function (r) { return r.id !== b.dataset.v; }); save(); renderMore(); toast('Gestopt'); break;
       case 'amtdel': D = getDay(day, true); D.e = D.e.filter(function (e) { return e !== amountCtx.entry; }); save(); closeSheet(); break;
       case 'edit': var en = getDay(day).e.filter(function (e) { return e.id === b.dataset.id; })[0]; if (en) amountSheet(null, en); break;
       case 'online': var qq = $('q').value.trim(); if (!qq) { toast('Typ eerst een zoekterm'); break; } offSearch(qq); break;
