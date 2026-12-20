@@ -1,6 +1,6 @@
 /* Bewaart de app op de telefoon, zodat hij ook zonder internet werkt. */
-var CACHE = 'bordje-1.9.1';
-var FILES = ['./', 'index.html', 'style.css', 'app.js', 'foods.js', 'nevo.js', 'usda.js', 'lib/zxing.min.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+var CACHE = 'bordje-1.10.0';
+var FILES = ['./', 'index.html', 'style.css', 'app.js', 'foods.js', 'nevo.js', 'usda.js', 'lib/zxing.min.js', 'manifest.webmanifest', 'fonts/caprasimo.woff2', 'fonts/nunito-400.woff2', 'fonts/nunito-700.woff2', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', function (e) {
   /* cache:'reload' = altijd vers van het netwerk, nooit uit de HTTP-cache van de browser */
   e.waitUntil(caches.open(CACHE).then(function (c) { return Promise.all(FILES.map(function (u) { return c.add(new Request(u, { cache: 'reload' })); })); }).then(function () { return self.skipWaiting(); }));

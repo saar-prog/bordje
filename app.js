@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.9.1';
+  var VER = '1.10.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -350,7 +350,7 @@
     if (list.length > 20) h += '<div class="muted">En nog ' + (list.length - 20) + ' andere producten.</div>';
     if (scope !== 'day') {
       var tot = days.map(function (d) { return totals(d)[k]; });
-      h += '<h2 style="margin-top:18px">Per dag</h2>' + barChart(tot, [dayShort(days[0]), dayShort(days[days.length - 1])], t, n.max ? '#d98200' : '#1f6f5c') + '<div class="muted" style="margin-bottom:8px">Tik op een dag voor de bijdragers van die dag.</div>';
+      h += '<h2 style="margin-top:18px">Per dag</h2>' + barChart(tot, [dayShort(days[0]), dayShort(days[days.length - 1])], t, n.max ? '#E2A72E' : '#4F6B3D') + '<div class="muted" style="margin-bottom:8px">Tik op een dag voor de bijdragers van die dag.</div>';
       days.slice().reverse().forEach(function (d) {
         var es = getDay(d).e; if (!es.length) return;
         var top = es.map(function (e) { return { name: e.name, v: (e.p[k] || 0) * e.g / 100 }; }).filter(function (x) { return x.v > 0; }).sort(function (a, b) { return b.v - a.v; }).slice(0, 2);
@@ -456,7 +456,7 @@
       var h = v / max * H;
       s += '<rect x="' + (i * bw + 1) + '" y="' + (H - h) + '" width="' + Math.max(1, bw - 2) + '" height="' + h + '" rx="2" fill="' + (v ? color : 'rgba(128,128,128,.25)') + '"/>';
     });
-    if (target) { var y = H - target / max * H; s += '<line x1="0" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#f4a300" stroke-width="2" stroke-dasharray="5 4"/>'; }
+    if (target) { var y = H - target / max * H; s += '<line x1="0" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="#3B2A20" stroke-width="2" stroke-dasharray="5 4"/>'; }
     s += '<text x="0" y="' + (H + 14) + '" font-size="10" fill="currentColor" opacity=".6">' + labels[0] + '</text><text x="' + W + '" y="' + (H + 14) + '" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">' + labels[labels.length - 1] + '</text></svg>';
     return s;
   }
@@ -465,8 +465,8 @@
     var W = 320, H = 130, xs = pts.map(function (p) { return p.t; }), ys = pts.map(function (p) { return p.v; });
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys) - 0.5, y1 = Math.max.apply(null, ys) + 0.5;
     var px = function (t) { return 8 + (t - x0) / (x1 - x0 || 1) * (W - 16); }, py = function (v) { return H - 6 - (v - y0) / (y1 - y0 || 1) * (H - 14); };
-    var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + (H + 18) + '"><polyline fill="none" stroke="#1f6f5c" stroke-width="3" stroke-linejoin="round" points="' + pts.map(function (p) { return px(p.t) + ',' + py(p.v); }).join(' ') + '"/>';
-    pts.forEach(function (p) { s += '<circle cx="' + px(p.t) + '" cy="' + py(p.v) + '" r="3.5" fill="#1f6f5c"/>'; });
+    var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + (H + 18) + '"><polyline fill="none" stroke="#4F6B3D" stroke-width="3" stroke-linejoin="round" points="' + pts.map(function (p) { return px(p.t) + ',' + py(p.v); }).join(' ') + '"/>';
+    pts.forEach(function (p) { s += '<circle cx="' + px(p.t) + '" cy="' + py(p.v) + '" r="3.5" fill="#4F6B3D"/>'; });
     s += '<text x="0" y="' + (H + 14) + '" font-size="10" fill="currentColor" opacity=".6">' + fmt(ys[0], 1) + ' ' + unit + '</text><text x="' + W + '" y="' + (H + 14) + '" font-size="10" text-anchor="end" fill="currentColor" opacity=".6">' + fmt(ys[ys.length - 1], 1) + ' ' + unit + '</text></svg>';
     return s;
   }
@@ -475,12 +475,12 @@
     var tots = days.map(totals);
     var h = '<div class="chips">' + [7, 14, 30, 90].map(function (n) { return '<button class="chip' + (n === range ? ' on' : '') + '" data-a="range" data-v="' + n + '">' + n + ' dagen</button>'; }).join('') + '</div>';
     var avg = {}; NUT.forEach(function (n) { avg[n.k] = logged.length ? logged.reduce(function (a, d) { return a + totals(d)[n.k]; }, 0) / logged.length : 0; });
-    h += '<div class="card"><h2>Calorieën per dag</h2>' + barChart(tots.map(function (t) { return t.kcal; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.kcal, '#1f6f5c') +
+    h += '<div class="card"><h2>Calorieën per dag</h2>' + barChart(tots.map(function (t) { return t.kcal; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.kcal, '#4F6B3D') +
       '<div class="muted">Gemiddeld ' + fmt(avg.kcal) + ' kcal op ' + logged.length + ' van ' + range + ' dagen met gegevens. Oranje lijn = doel.</div></div>';
-    h += '<div class="card"><h2>Eiwit per dag</h2>' + barChart(tots.map(function (t) { return t.prot; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.prot, '#e5637a') + '<div class="muted">Gemiddeld ' + fmt(avg.prot) + ' g.</div></div>';
-    h += '<div class="card"><h2>Stappen per dag</h2>' + barChart(days.map(function (d) { return getDay(d).steps || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.steps, '#4a90d9') + '</div>';
-    h += '<div class="card"><h2>Slaap per dag</h2>' + barChart(days.map(function (d) { return getDay(d).sleep || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.sleep, '#7e57c2') + '</div>';
-    h += '<div class="card"><h2>Training: verbrande kcal</h2>' + barChart(days.map(burned), [dayShort(days[0]), dayShort(days[days.length - 1])], 0, '#e07b39') + '<div class="muted">' + days.filter(function (d) { return burned(d) > 0; }).length + ' trainingsdagen in deze periode.</div></div>';
+    h += '<div class="card"><h2>Eiwit per dag</h2>' + barChart(tots.map(function (t) { return t.prot; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.targets.prot, '#A84A25') + '<div class="muted">Gemiddeld ' + fmt(avg.prot) + ' g.</div></div>';
+    h += '<div class="card"><h2>Stappen per dag</h2>' + barChart(days.map(function (d) { return getDay(d).steps || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.steps, '#3B2A20') + '</div>';
+    h += '<div class="card"><h2>Slaap per dag</h2>' + barChart(days.map(function (d) { return getDay(d).sleep || 0; }), [dayShort(days[0]), dayShort(days[days.length - 1])], S.goals.sleep, '#E2A72E') + '</div>';
+    h += '<div class="card"><h2>Training: verbrande kcal</h2>' + barChart(days.map(burned), [dayShort(days[0]), dayShort(days[days.length - 1])], 0, '#A84A25') + '<div class="muted">' + days.filter(function (d) { return burned(d) > 0; }).length + ' trainingsdagen in deze periode.</div></div>';
     var wp = Object.keys(S.weights).sort().map(function (d) { return { t: parse(d).getTime(), v: S.weights[d] }; });
     h += '<div class="card"><div class="row sp"><h2 style="margin:0">Gewicht</h2><button class="btn sm" data-a="measure">Meting</button></div>' + lineChart(wp.slice(-60), 'kg') + '</div>';
     var wa = Object.keys(S.waist).sort().map(function (d) { return { t: parse(d).getTime(), v: S.waist[d] }; });
