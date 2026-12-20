@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.8.2';
+  var VER = '1.9.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -400,7 +400,7 @@
       es.forEach(function (e) {
         h += '<button class="entry" data-a="edit" data-id="' + e.id + '"><span>' + esc(e.name) + '<small>' + (e.supp || e.each ? fmt(e.g, 2) + ' × ' + esc(e.unit || 'tablet') : (e.portion ? fmt(e.g / e.portion, 1) + ' × ' + esc(unitOf(e)) + ' · ' : '') + fmt(e.g) + ' g') + (e.supp ? ' · ' + esc(microLine(e.p, e.g / 100, 3)) : '') + '</small></span><b>' + (e.supp ? '💊' : fmt((e.p.kcal || 0) * e.g / 100, (e.p.kcal || 0) * e.g / 100 < 10 ? 1 : 0)) + '</b></button>';
       });
-      h += '<button class="btn alt sm full" style="margin-top:8px" data-a="add" data-meal="' + m[0] + '">+ Toevoegen</button></div>';
+      h += '<div class="row" style="margin-top:8px"><button class="btn alt sm grow" data-a="add" data-meal="' + m[0] + '">+ Toevoegen</button><button class="btn alt sm" data-a="copy" data-meal="' + m[0] + '">Kopieer…</button></div></div>';
     });
 
     h += '<div class="card"><div class="row sp"><h2 style="margin:0">Water</h2><b>' + fmt((D.w || 0) / 1000, 2) + ' l</b></div><div class="row" style="margin-top:10px">' +
@@ -531,7 +531,7 @@
     sheet.innerHTML = '<div class="inner">' + html + '</div>';
     sheet.hidden = false; sheet.scrollTop = 0; document.body.style.overflow = 'hidden';
   }
-  function closeSheet() { stopScan(); sheet.hidden = true; sheet.innerHTML = ''; document.body.style.overflow = ''; render(); }
+  function closeSheet() { cp = null; stopScan(); sheet.hidden = true; sheet.innerHTML = ''; document.body.style.overflow = ''; render(); }
   function head(title) { return '<div class="row sp"><h2>' + title + '</h2><button class="btn alt sm" data-a="close">Sluiten</button></div>'; }
 
   /* toevoegen */
@@ -753,6 +753,31 @@
   function ipResults() {
     var q = $('q').value.trim(), list = q ? search(q) : [];
     $('results').innerHTML = list.map(function (f) { return '<button class="hit" data-a="impset" data-id="' + f.id + '"><b>' + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g</small></button>'; }).join('') || '<div class="muted">Typ om te zoeken.</div>';
+  }
+
+
+  /* ---------- kopieer eerder gegeten producten naar een andere dag ---------- */
+  var cp = null;
+  function copySheet(meal) {
+    if (!cp) cp = { from: addDays(day, -1), to: day, tomeal: 'same', sel: null, focus: meal };
+    var D = getDay(cp.from), es = D.e;
+    if (!cp.sel) cp.sel = {}, es.forEach(function (e) { if (!cp.focus || e.meal === cp.focus) cp.sel[e.id] = true; });
+    var h = head('Kopiëren') + '<div class="two"><div><label for="cpf">Van dag</label><input id="cpf" type="date" value="' + cp.from + '"></div><div><label for="cpt">Naar dag</label><input id="cpt" type="date" value="' + cp.to + '"></div></div>' +
+      '<div class="chips"><button class="chip" data-a="cpfrom" data-v="-1">Gisteren</button><button class="chip" data-a="cpfrom" data-v="-2">Eergisteren</button><button class="chip" data-a="cpfrom" data-v="-7">Vorige week</button></div>' +
+      '<label for="cpm">Naar maaltijd</label><select id="cpm"><option value="same"' + (cp.tomeal === 'same' ? ' selected' : '') + '>Dezelfde maaltijd als de bron</option>' + MEALS.map(function (m) { return '<option value="' + m[0] + '"' + (cp.tomeal === m[0] ? ' selected' : '') + '>' + m[1] + '</option>'; }).join('') + '</select>' +
+      '<h2 style="margin-top:16px">Kies wat je wilt kopiëren</h2>';
+    if (!es.length) h += '<div class="muted">Op ' + esc(dayName(cp.from).toLowerCase()) + ' staat niets in het dagboek.</div>';
+    MEALS.forEach(function (m) {
+      var ms = es.filter(function (e) { return e.meal === m[0]; }); if (!ms.length) return;
+      h += '<div class="card" style="padding:10px 14px"><div class="row sp"><b>' + m[1] + '</b><button class="btn alt sm" data-a="cpall" data-meal="' + m[0] + '">Alles</button></div>';
+      ms.forEach(function (e) {
+        h += '<label class="entry" style="margin:0;font-weight:400;align-items:center"><span style="flex:1">' + esc(e.name) + '<small>' + (e.supp || e.each ? fmt(e.g, 2) + ' × ' + esc(e.unit || 'tablet') : (e.portion ? fmt(e.g / e.portion, 1) + ' × ' + esc(unitOf(e)) + ' · ' : '') + fmt(e.g) + ' g') + ' · ' + fmt((e.p.kcal || 0) * e.g / 100) + ' kcal</small></span><input type="checkbox" data-cp="' + e.id + '"' + (cp.sel[e.id] ? ' checked' : '') + ' style="width:26px;height:26px;flex:none"></label>';
+      });
+      h += '</div>';
+    });
+    var n = Object.keys(cp.sel).filter(function (k) { return cp.sel[k]; }).length;
+    h += '<button class="btn full" style="margin-top:6px" data-a="cpgo"' + (n ? '' : ' disabled') + '>' + (n ? n + ' ' + (n === 1 ? 'product' : 'producten') + ' kopiëren naar ' + esc(dayName(cp.to).toLowerCase()) : 'Kies eerst iets') + '</button>';
+    openSheet(h);
   }
 
   /* recepten */
@@ -1012,6 +1037,13 @@
         imp.rows.forEach(function (r2) { if (r2.f && r2.g > 0) rec.items.push({ name: r2.f.name, g: r2.g, p: r2.f.p }); });
         if (imp.portions) rec.portions = imp.portions;
         imp = null; recipeSheet(); toast('Ingrediënten toegevoegd'); break;
+      case 'copy': cp = null; copySheet(b.dataset.meal); break;
+      case 'cpfrom': cp.from = addDays(cp.to, +b.dataset.v); cp.sel = null; copySheet(); break;
+      case 'cpall': var cm = b.dataset.meal; getDay(cp.from).e.forEach(function (e) { if (e.meal === cm) cp.sel[e.id] = true; }); copySheet(); break;
+      case 'cpgo':
+        var tod = getDay(cp.to, true), cnt = 0;
+        getDay(cp.from).e.forEach(function (e) { if (!cp.sel[e.id]) return; var c = JSON.parse(JSON.stringify(e)); c.id = uid(); if (cp.tomeal !== 'same') c.meal = cp.tomeal; tod.e.push(c); cnt++; });
+        save(); day = cp.to; cp = null; closeSheet(); toast(cnt + ' toegevoegd'); break;
       case 'steps': stepsSheet(); break;
       case 'stepsave': D = getDay(day, true); D.steps = num($('sv').value); S.goals.steps = num($('sg').value) || 8000; save(); closeSheet(); break;
       case 'sleep': sleepSheet(); break;
@@ -1120,7 +1152,14 @@
     var q = $('q').value.trim(), list = q ? search(q) : S.recent.map(findFood).filter(Boolean);
     $('results').innerHTML = list.map(function (f) { return '<button class="hit" data-a="recpick" data-id="' + f.id + '"><b>' + esc(f.name) + '</b><small>' + fmt(f.p.kcal) + ' kcal per 100 g</small></button>'; }).join('') || '<div class="muted">Typ om te zoeken.</div>';
   }
-  sheet.addEventListener('change', function (e) { if (e.target.id === 'fu') fsum(); });
+  sheet.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.id === 'fu') fsum();
+    if (cp && t.id === 'cpf' && t.value) { cp.from = t.value; cp.sel = null; copySheet(); }
+    if (cp && t.id === 'cpt' && t.value) { cp.to = t.value; copySheet(); }
+    if (cp && t.id === 'cpm') { cp.tomeal = t.value; }
+    if (cp && t.dataset && t.dataset.cp) { cp.sel[t.dataset.cp] = t.checked; var n = Object.keys(cp.sel).filter(function (k) { return cp.sel[k]; }).length, g = sheet.querySelector('[data-a=cpgo]'); if (g) { g.disabled = !n; g.textContent = n ? n + ' ' + (n === 1 ? 'product' : 'producten') + ' kopiëren naar ' + dayName(cp.to).toLowerCase() : 'Kies eerst iets'; } }
+  });
   sheet.addEventListener('input', function (e) {
     if (/^impg\d+$/.test(e.target.id) && imp) { var ri = +e.target.dataset.i; imp.rows[ri].g = num(e.target.value); imp.rows[ri].guess = false; $('impk' + ri).textContent = fmt(impKcal(imp.rows[ri])) + ' kcal'; $('imptot').textContent = fmt(imp.rows.reduce(function (a, r) { return a + impKcal(r); }, 0)); }
     if (/^(n_|fp$|fq$)/.test(e.target.id)) fsum();
