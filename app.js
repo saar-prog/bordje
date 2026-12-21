@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.12.1';
+  var VER = '1.13.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -573,7 +573,7 @@
 
   /* eigen producten en recepten */
   function renderOwn() {
-    var h = '<div class="row"><button class="btn grow" data-a="newfood">+ Eigen product</button><button class="btn grow acc" data-a="newrecipe">+ Recept</button></div><button class="btn alt full" style="margin-top:8px" data-a="newsupp">💊 + Supplement (vitaminepil)</button><div style="height:14px"></div>';
+    var h = '<div class="row"><button class="btn grow" data-a="newfood">+ Eigen product</button><button class="btn grow acc" data-a="newrecipe">+ Recept</button></div><button class="btn alt full" style="margin-top:8px" data-a="recfromclip">📋 Recept van Smakelijk plakken</button><button class="btn alt full" style="margin-top:8px" data-a="newsupp">💊 + Supplement (vitaminepil)</button><div style="height:14px"></div>';
     var mine = S.foods.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'nl'); });
     if (!mine.length) h += '<div class="card muted">Nog niets eigen. Voeg een product toe met de waarden van het etiket, of maak een recept van losse ingrediënten. Gescande producten worden hier ook bewaard.</div>';
     mine.forEach(function (f) {
@@ -795,14 +795,19 @@
     return { g: Math.round(g * 10) / 10, guess: guess };
   }
   var imp = null;
+  function readClip(cb) {
+    if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Plakken lukt hier niet: plak de tekst zelf in het vak'); cb(''); return; }
+    navigator.clipboard.readText().then(function (t) { if (!t || !/\S/.test(t)) toast('Het klembord is leeg: kopieer eerst een recept in Smakelijk'); cb(t || ''); }, function () { toast('Plakken niet toegestaan: houd het tekstvak ingedrukt en kies Plak'); cb(''); });
+  }
   function importSheet(text) {
     openSheet(head('Recept uit tekst') + '<div class="muted">Plak de ingrediëntenlijst van een website of app. Eén ingrediënt per regel, bijvoorbeeld "200 g pasta", "2 el olijfolie" of "1 ui". Ik zoek de producten erbij en jij controleert het.</div>' +
       '<textarea id="imptext" rows="10" placeholder="200 g pasta&#10;2 el olijfolie&#10;1 ui&#10;3 tenen knoflook&#10;150 g kipfilet" style="margin-top:10px">' + esc(text || '') + '</textarea>' +
-      '<button class="btn full" style="margin-top:12px" data-a="impparse">Zoek de producten</button><button class="btn alt full" style="margin-top:8px" data-a="impback">Terug naar het recept</button>');
+      '<button class="btn full" style="margin-top:12px" data-a="impparse">Zoek de producten</button><button class="btn alt full" style="margin-top:8px" data-a="impclip">📋 Plakken van klembord</button><button class="btn alt full" style="margin-top:8px" data-a="impback">Terug naar het recept</button>');
   }
   function impParse() {
-    var lines = $('imptext').value.split(/\n+/), rows = [], por = null, skipped = [];
+    var lines = $('imptext').value.split(/\n+/), rows = [], por = null, skipped = [], rname = '';
     lines.forEach(function (l) {
+      var nm = l.match(/^\s*Recept:\s*(.+)$/i); if (nm) { rname = nm[1].trim(); return; }
       var p = parseLine(l); if (!p) return;
       if (p.portions) { por = p.portions; return; }
       if (p.skip) { skipped.push(p.text); return; }
@@ -810,7 +815,7 @@
       rows.push({ text: p.text, f: f, g: gg.g, guess: gg.guess || !f });
     });
     if (!rows.length) { toast('Ik vond geen ingrediënten in de tekst'); return; }
-    imp = { rows: rows, portions: por, skipped: skipped, text: $('imptext').value };
+    imp = { rows: rows, portions: por, skipped: skipped, name: rname, text: $('imptext').value };
     impReview();
   }
   function impKcal(row) { return row.f ? row.f.p.kcal * row.g / 100 : 0; }
@@ -1123,6 +1128,8 @@
       case 'contribday': contribSheet(b.dataset.k, 'day', b.dataset.d); break;
       case 'impstart': keepRec(); importSheet(''); break;
       case 'impparse': impParse(); break;
+      case 'impclip': readClip(function (t) { if (t) { $('imptext').value = t; impParse(); } }); break;
+      case 'recfromclip': rec = null; rec = { id: '', name: '', portions: 4, items: [] }; readClip(function (t) { importSheet(t || ''); if (t && /\S/.test(t)) impParse(); }); break;
       case 'impback': recipeSheet(); break;
       case 'impedit': importSheet(imp ? imp.text : ''); break;
       case 'impdel': imp.rows.splice(+b.dataset.i, 1); impReview(); break;
@@ -1132,6 +1139,7 @@
         if (!rec) rec = { id: '', name: '', portions: 4, items: [] };
         imp.rows.forEach(function (r2) { if (r2.f && r2.g > 0) rec.items.push({ name: r2.f.name, g: r2.g, p: r2.f.p }); });
         if (imp.portions) rec.portions = imp.portions;
+        if (imp.name && !String(rec.name || '').trim()) rec.name = imp.name;
         imp = null; recipeSheet(); toast('Ingrediënten toegevoegd'); break;
       case 'copy': cp = null; copySheet(b.dataset.meal); break;
       case 'cpfrom': cp.from = addDays(cp.to, +b.dataset.v); cp.sel = null; copySheet(); break;
