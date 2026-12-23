@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.15.0';
+  var VER = '1.16.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -57,6 +57,7 @@
     d.recent = d.recent || [];
     d.rep = d.rep || []; /* terugkerende items */
     d.wfast = d.wfast || {}; d.navel = d.navel || {};
+    d.plan = d.plan || null; /* weekmenu: {titel, days:{datum:[slots]}} */
     d.goals = d.goals || { steps: 8000, sleep: 8 };
     if (d.goals.burn == null) d.goals.burn = 0.5; /* aandeel verbrande kcal dat extra eetruimte geeft */
     d.cycle = d.cycle || { periods: [] }; /* {start,end} */
@@ -488,6 +489,59 @@
     repWd = [1, 2, 3, 4, 5, 6, 0];
     openSheet(head('Herhalen') + '<div class="muted">' + esc(en.name) + ' wordt op de gekozen dagen automatisch bij ' + esc((MEALS.filter(function (m) { return m[0] === en.meal; })[0] || ['', ''])[1].toLowerCase()) + ' gezet, met deze hoeveelheid. Je kunt het per dag nog aanpassen of weghalen.</div><label>Op welke dagen?</label><div class="chips" id="repd">' + WD.map(function (w) { return '<button class="chip on" data-a="repday" data-v="' + w[0] + '">' + w[1] + '</button>'; }).join('') + '</div><button class="btn full" style="margin-top:14px" data-a="repsave">Elke gekozen dag herhalen</button>');
   }
+
+  /* ---------- weekmenu (JSON van Claude, ook in Smakelijk) ---------- */
+  var PMEAL = { ontbijt: 'ontbijt', lunch: 'lunch', avondeten: 'diner', tussendoor: 'tussen' };
+  var PNAME = { ontbijt: 'Ontbijt', lunch: 'Lunch', avondeten: 'Avondeten', tussendoor: 'Tussendoor' };
+  function planSlots(d) { return (S.plan && S.plan.days && S.plan.days[d]) || []; }
+  function planEntry(s, d) {
+    var p = {}, put = function (k, v) { if (v != null && v !== '' && !isNaN(+v)) p[k] = +v * 100; };
+    put('kcal', s.kcal); put('prot', s.eiwit); put('carb', s.kh); put('fat', s.vet); put('alc', s.alc);
+    if (p.kcal == null) p.kcal = 0;
+    return { id: uid(), meal: PMEAL[s.soort] || 'tussen', name: s.title, g: 1, portion: 1, unit: 'portie', each: true, src: s.est ? 'weekmenu (schatting)' : 'weekmenu', p: p };
+  }
+  function planLive(s, d) { return s.done && getDay(d).e.some(function (e) { return e.id === s.done; }); }
+  function planCard(d) {
+    var ss = planSlots(d); if (!ss.length) return '';
+    var left = ss.filter(function (s) { return !planLive(s, d); });
+    var h = '<div class="card"><div class="row sp"><h2 style="margin:0">Weekmenu</h2>' + (left.length > 1 ? '<button class="btn sm" data-a="plogall">Log alles</button>' : '') + '</div>';
+    ss.forEach(function (s, i) {
+      var ok = planLive(s, d);
+      h += '<div class="row sp" style="padding:8px 0;border-top:1px solid var(--line)"><span style="min-width:0"><small class="muted" style="display:block">' + PNAME[s.soort] + '</small>' + esc(s.title) + '<small class="muted" style="display:block">' + (s.kcal != null ? (s.est ? '~' : '') + fmt(s.kcal) + ' kcal' : '') + (s.eiwit != null ? ' · ' + fmt(s.eiwit, 1) + ' g eiwit' : '') + '</small></span>' +
+        (ok ? '<span class="muted">✓ gelogd</span>' : '<button class="btn alt sm" data-a="plog" data-i="' + i + '">Log</button>') + '</div>';
+    });
+    var dn = S.plan.notes && S.plan.notes[d];
+    return h + (dn ? '<div class="muted" style="margin-top:6px">' + esc(dn) + '</div>' : '') + '</div>';
+  }
+  function parsePlan(text) {
+    var t = String(text || '').trim(), i = t.indexOf('{'), j = t.lastIndexOf('}');
+    if (i < 0 || j <= i) throw new Error('geen JSON gevonden');
+    var o = JSON.parse(t.slice(i, j + 1));
+    if (!o.dagen || !o.dagen.length) throw new Error('geen dagen in het menu');
+    return o;
+  }
+  function importPlan(o) {
+    var pl = S.plan || { titel: '', days: {}, notes: {} }; pl.days = pl.days || {}; pl.notes = pl.notes || {};
+    var cut = addDays(ymd(new Date()), -21);
+    Object.keys(pl.days).forEach(function (k) { if (k < cut) { delete pl.days[k]; delete pl.notes[k]; } });
+    var n = 0;
+    o.dagen.forEach(function (d) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.datum || '')) return;
+      pl.days[d.datum] = (d.maaltijden || []).map(function (m) { return { soort: PMEAL[m.soort] ? m.soort : 'tussendoor', title: m.naam, kcal: m.kcal, eiwit: m.eiwit, kh: m.kh, vet: m.vet, alc: m.alcohol_g, est: !!m.schatting || !!m.schatting_macros }; });
+      if (d.notitie) pl.notes[d.datum] = d.notitie; else delete pl.notes[d.datum];
+      n++;
+    });
+    pl.titel = o.titel || pl.titel; S.plan = pl; save(); return n;
+  }
+  function planSheet() {
+    var pl = S.plan, ks = pl ? Object.keys(pl.days).sort() : [];
+    openSheet(head('Weekmenu') + '<div class="muted">' + (ks.length ? 'Nu geladen: ' + esc(pl.titel) + ' (' + ks[0] + ' t/m ' + ks[ks.length - 1] + '). ' : '') + 'Plak de JSON die Claude bij je weekmenu levert, dezelfde als in Smakelijk. Op Vandaag verschijnt dan per dag het menu met een Log-knop per onderdeel. Eigen kcal en eiwit uit het menu worden gelogd; vitamines en mineralen blijven onbekend.</div><textarea id="pj" rows="8" placeholder="Plak hier de JSON" style="margin-top:10px"></textarea><div class="g2" style="margin-top:8px"><button class="btn alt" data-a="plclip">📋 Klembord</button><button class="btn alt" data-a="plfile">Bestand</button></div><input type="file" id="pjfi" accept=".json,.txt" hidden><button class="btn full" style="margin-top:10px" data-a="plgo">Importeren</button>' + (ks.length ? '<button class="btn alt full" style="margin-top:10px" data-a="plclear">Weekmenu wissen</button>' : ''));
+    var fi = $('pjfi'); if (fi) fi.onchange = function () { var f = fi.files[0]; if (!f) return; var rd = new FileReader(); rd.onload = function () { $('pj').value = rd.result; planGo(rd.result); }; rd.readAsText(f); };
+  }
+  function planGo(txt) {
+    var o; try { o = parsePlan(txt); } catch (e) { toast('Dit is geen geldig weekmenu: ' + e.message); return; }
+    var n = importPlan(o); closeSheet(); toast(n + ' dagen geladen'); if (tab === 'dag') { day = o.dagen[0].datum; renderDay(); }
+  }
   function renderDay() {
     applyRep(day);
     var D = getDay(day), T = totals(day), kt = S.targets.kcal || 0;
@@ -497,6 +551,8 @@
       '<div style="text-align:right"><div class="big" style="color:' + (left < 0 ? 'var(--danger)' : 'var(--brand)') + '">' + fmt(Math.abs(left)) + '</div><div class="muted">' + (left < 0 ? 'kcal over' : 'kcal over te eten') + '</div></div></div>' +
       '<div style="margin:10px 0">' + barHtml('kcal', T.kcal) + '</div><div class="macros">' +
       ['prot', 'carb', 'fat'].map(function (k) { return '<div><b>' + NBY[k].n + '</b><br>' + fmt(T[k]) + ' / ' + fmt(S.targets[k]) + ' g' + barHtml(k, T[k]) + '</div>'; }).join('') + '</div></div>';
+
+    h += planCard(day);
 
     MEALS.forEach(function (m) {
       var es = D.e.filter(function (e) { return e.meal === m[0]; });
@@ -640,6 +696,7 @@
     view.innerHTML =
       '<div class="card"><h2>Mijn doel</h2><div class="muted">' + fmt(t.kcal) + ' kcal · ' + fmt(t.prot) + ' g eiwit' + (S.profile ? ' · ' + esc(S.profile.goalName) : '') + '</div>' +
       '<div class="row" style="margin-top:10px"><button class="btn grow" data-a="calc">Doel berekenen</button><button class="btn alt grow" data-a="targets">Doelen aanpassen</button></div></div>' +
+      '<div class="card"><h2>Weekmenu</h2><div class="muted">' + (S.plan && Object.keys(S.plan.days).length ? esc(S.plan.titel) + ' staat erin. Het menu zie je op Vandaag.' : 'Plak het weekmenu van Claude (zelfde JSON als in Smakelijk). Per dag kun je dan met één tik loggen wat je eet.') + '</div><button class="btn full" style="margin-top:10px" data-a="plan">Weekmenu plakken</button></div>' +
       '<div class="card"><h2>Terugkerende items</h2>' + (S.rep.length ? S.rep.map(function (r) { return '<div class="row sp" style="padding:8px 0;border-top:1px solid var(--line)"><span>🔁 ' + esc(r.name) + '<small class="muted" style="display:block">' + (r.wd.length === 7 ? 'elke dag' : WD.filter(function (w) { return r.wd.indexOf(w[0]) >= 0; }).map(function (w) { return w[1]; }).join(' ')) + ' · ' + esc((MEALS.filter(function (m) { return m[0] === r.meal; })[0] || ['', ''])[1].toLowerCase()) + '</small></span><button class="btn alt sm" data-a="repdel" data-v="' + r.id + '">Stop</button></div>'; }).join('') : '<div class="muted">Open een product in je dagboek en kies Herhalen, bijvoorbeeld je supplementen of koffie met melk. Daarna staat het er elke gekozen dag vanzelf in.</div>') + '</div>' +
       '<div class="card"><h2>Training telt mee</h2><div class="muted">Hoeveel van je verbrande calorieën mag je extra eten? Schattingen zijn vaak te hoog, dus de helft is een veilige keuze bij afvallen.</div><div class="chips">' + [[0, 'Niet'], [0.5, 'Voor de helft'], [1, 'Volledig']].map(function (o) { return '<button class="chip' + (S.goals.burn === o[0] ? ' on' : '') + '" data-a="burn" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
       '<div class="card"><h2>App bijwerken</h2><div class="muted">Versie ' + VER + '. Als je een nieuwe functie mist: tik hieronder. Je gegevens blijven bewaard.</div><button class="btn alt full" style="margin-top:10px" data-a="refresh">Nu bijwerken</button></div>' +
@@ -1275,6 +1332,15 @@
           S.recent = [fd.id].concat(S.recent.filter(function (x) { return x !== fd.id; })).slice(0, 20);
         }
         save(); closeSheet(); toast('Toegevoegd'); break;
+      case 'plog': var ps = planSlots(day)[+b.dataset.i]; if (ps && !planLive(ps, day)) { D = getDay(day, true); var pe = planEntry(ps, day); D.e.push(pe); ps.done = pe.id; save(); renderDay(); toast('Gelogd'); } break;
+      case 'plogall': D = getDay(day, true); planSlots(day).forEach(function (s2) { if (!planLive(s2, day)) { var e2 = planEntry(s2, day); D.e.push(e2); s2.done = e2.id; } }); save(); renderDay(); toast('Alles gelogd'); break;
+      case 'plan': planSheet(); break;
+      case 'plgo': planGo($('pj').value); break;
+      case 'plfile': $('pjfi').click(); break;
+      case 'plclip':
+        if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Plakken kan hier niet: plak zelf in het vak'); break; }
+        navigator.clipboard.readText().then(function (t) { if (!t) { toast('Het klembord is leeg'); return; } $('pj').value = t; planGo(t); }, function () { toast('Plakken niet toegestaan: plak zelf in het vak'); }); break;
+      case 'plclear': if (confirm('Het weekmenu wissen? Gelogde producten blijven staan.')) { S.plan = null; save(); closeSheet(); } break;
       case 'amtrep': repSheet(); break;
       case 'repday': var wv = +b.dataset.v, wi = repWd.indexOf(wv); if (wi >= 0) repWd.splice(wi, 1); else repWd.push(wv); b.classList.toggle('on'); break;
       case 'repsave':
