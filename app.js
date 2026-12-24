@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var VER = '1.16.0';
+  var VER = '1.17.0';
   var KEY = 'bordje.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -542,6 +542,73 @@
     var o; try { o = parsePlan(txt); } catch (e) { toast('Dit is geen geldig weekmenu: ' + e.message); return; }
     var n = importPlan(o); closeSheet(); toast(n + ' dagen geladen'); if (tab === 'dag') { day = o.dagen[0].datum; renderDay(); }
   }
+
+  /* ---------- controle op onwaarschijnlijke waarden + alcohol ---------- */
+  var LIM = { ca: 1500, fe: 25, mg: 700, k: 4000, zn: 20, p: 1500, cu: 5, se: 400, vitc: 600, b12: 50 }; /* per 100 g, gewone producten */
+  function suspect(p) { return Object.keys(LIM).filter(function (k) { return p[k] != null && p[k] > LIM[k]; }); }
+  function suspects() {
+    var out = {};
+    var add = function (name, p, where) { if (!name || !p) return; var s = suspect(p); if (!s.length) return; if (!out[name]) out[name] = { name: name, keys: s, p: p, where: where }; };
+    S.foods.forEach(function (f) { if (f.supp) return; if (f.r) f.r.items.forEach(function (it) { add(it.name, it.p, 'recept ' + f.name); }); add(f.name, f.p, 'product'); });
+    Object.keys(S.log).forEach(function (d) { S.log[d].e.forEach(function (e) { if (e.supp || e.each || /^weekmenu|snel/.test(e.src || '')) return; add(e.name, e.p, 'dagboek'); }); });
+    return Object.keys(out).map(function (k) { return out[k]; });
+  }
+  /* nieuwe micro's uit newP (of onbekend als null) toepassen op alle voorkomens van name */
+  function fixMicros(name, newP) {
+    var micro = NUT.filter(function (n) { return !MAJOR[n.k]; }).map(function (n) { return n.k; });
+    var apply = function (p) { micro.forEach(function (k) { if (newP && newP[k] != null) p[k] = newP[k]; else delete p[k]; }); };
+    var n = 0;
+    S.foods.forEach(function (f) {
+      if (f.name === name && !f.supp) { apply(f.p); n++; }
+      if (f.r) {
+        var hit = false;
+        f.r.items.forEach(function (it) { if (it.name === name) { apply(it.p); hit = true; } });
+        if (hit) {
+          var g = 0, t = {}; micro.forEach(function (k) { t[k] = 0; });
+          f.r.items.forEach(function (it) { g += it.g; micro.forEach(function (k) { if (it.p[k] != null) t[k] += it.p[k] * it.g / 100; }); });
+          var w = (f.portion || 0) * (f.r.portions || 1) || g;
+          micro.forEach(function (k) { f.p[k] = t[k] / w * 100; });
+          n++;
+        }
+      }
+    });
+    var byName = {}; S.foods.forEach(function (f) { byName[f.name] = f; });
+    Object.keys(S.log).forEach(function (d) {
+      S.log[d].e.forEach(function (e) {
+        if (e.name !== name && !(byName[e.name] && byName[e.name].r && byName[e.name].r.items.some(function (it) { return it.name === name; }))) return;
+        if (e.supp || e.each) return;
+        var src = e.name === name ? newP : byName[e.name].p;
+        micro.forEach(function (k) { if (src && src[k] != null) e.p[k] = src[k]; else delete e.p[k]; });
+        n++;
+      });
+    });
+    save(); return n;
+  }
+  var ALC_RE = /(wijn|bier|whisk|wodka|vodka|jenever|likeur|cognac|brandy|sherry|champagne|prosecco|cava|cider|cocktail|aperol|\bwine\b|\bbeer\b|\bliquor\b|\bgin\b|\brum\b|\bport\b|\btequila\b)/i;
+  function alcOf(e) {
+    if (e.p.alc != null) return e.p.alc * e.g / 100;
+    if (!ALC_RE.test(e.name) || /azijn|vinegar/i.test(e.name)) return 0;
+    var n = entryN(e), res = n.kcal - 4 * (n.carb + n.prot) - 9 * n.fat;
+    return res > 7 ? res / 7 : 0; /* alcohol levert 7 kcal per gram */
+  }
+  var chkQ = '';
+  function checkSheet(pickName) {
+    var list = suspects(), h = head('Producten controleren');
+    if (pickName) {
+      var res = chkQ ? search(chkQ).slice(0, 12) : [];
+      h += '<div class="muted">Kies de database-waarden voor <b>' + esc(pickName) + '</b>. Alleen vitamines en mineralen worden vervangen; je calorieën en macro\'s blijven zoals ze zijn.</div><input id="cq" type="search" value="' + esc(chkQ || pickName) + '" style="margin-top:8px"><div id="cr" style="margin-top:8px"></div>';
+      openSheet(h);
+      var show = function () { var qv = $('cq').value, ok = function (f) { return !suspect(f.p).length; }, rr = search(qv).filter(ok).slice(0, 12); if (!rr.length) qv.split(/\s+/).reverse().some(function (w) { rr = w.length > 2 ? search(w).filter(ok).slice(0, 12) : []; return rr.length; }); rr.sort(function (x, y) { var c = function (f) { return /^pap\b|bereid|gekookt|cooked|prepared|reep|bar\b/i.test(f.name) ? 1 : 0; }; return c(x) - c(y); }); $('cr').innerHTML = rr.map(function (f, i) { return '<button class="hit" data-a="chkuse" data-i="' + i + '" data-n="' + esc(pickName) + '"><b>' + esc(f.name) + '</b><small>mg ' + fmt(f.p.mg, 0) + ' · ijzer ' + fmt(f.p.fe, 1) + ' per 100 g · ' + srcOf(f) + '</small></button>'; }).join('') || '<div class="muted">Niets gevonden</div>'; chkRes = rr; };
+      show(); $('cq').oninput = show; return;
+    }
+    h += '<div class="muted">Hier staan producten met waarden die niet kunnen kloppen voor gewoon eten (bijvoorbeeld meer dan 700 mg magnesium per 100 g). Meestal is dat een fout in Open Food Facts. Een correctie geldt direct voor alles wat je al gelogd hebt, ook in recepten.</div>';
+    if (!list.length) h += '<div class="msg" style="margin-top:10px">Alles ziet er plausibel uit.</div>';
+    list.forEach(function (s) {
+      h += '<div class="card" style="margin-top:10px"><b>' + esc(s.name) + '</b><div class="muted">' + s.keys.map(function (k) { return NBY[k].n + ' ' + fmt(s.p[k], 1) + ' ' + NBY[k].u; }).join(', ') + ' per 100 g (' + esc(s.where) + ')</div><div class="g2" style="margin-top:8px"><button class="btn" data-a="chkpick" data-n="' + esc(s.name) + '">Databasewaarden</button><button class="btn alt" data-a="chkunk" data-n="' + esc(s.name) + '">Onbekend maken</button></div></div>';
+    });
+    openSheet(h);
+  }
+  var chkRes = [];
   function renderDay() {
     applyRep(day);
     var D = getDay(day), T = totals(day), kt = S.targets.kcal || 0;
@@ -550,7 +617,7 @@
     h += '<div class="card"><div class="row sp"><div><div class="big">' + fmt(T.kcal) + '</div><div class="muted">van ' + fmt(kt) + (credit ? ' + ' + fmt(credit) + ' training' : '') + ' kcal</div></div>' +
       '<div style="text-align:right"><div class="big" style="color:' + (left < 0 ? 'var(--danger)' : 'var(--brand)') + '">' + fmt(Math.abs(left)) + '</div><div class="muted">' + (left < 0 ? 'kcal over' : 'kcal over te eten') + '</div></div></div>' +
       '<div style="margin:10px 0">' + barHtml('kcal', T.kcal) + '</div><div class="macros">' +
-      ['prot', 'carb', 'fat'].map(function (k) { return '<div><b>' + NBY[k].n + '</b><br>' + fmt(T[k]) + ' / ' + fmt(S.targets[k]) + ' g' + barHtml(k, T[k]) + '</div>'; }).join('') + '</div></div>';
+      ['prot', 'carb', 'fat'].map(function (k) { return '<div><b>' + NBY[k].n + '</b><br>' + fmt(T[k]) + ' / ' + fmt(S.targets[k]) + ' g' + barHtml(k, T[k]) + '</div>'; }).join('') + '</div>' + (function () { var al = D.e.reduce(function (m, e) { return m + alcOf(e); }, 0); return al > 0.5 ? '<div class="muted" style="margin-top:8px">Alcohol: ' + fmt(al, 0) + ' g (' + fmt(al * 7) + ' kcal)</div>' : ''; })() + '</div>';
 
     h += planCard(day);
 
@@ -696,6 +763,7 @@
     view.innerHTML =
       '<div class="card"><h2>Mijn doel</h2><div class="muted">' + fmt(t.kcal) + ' kcal · ' + fmt(t.prot) + ' g eiwit' + (S.profile ? ' · ' + esc(S.profile.goalName) : '') + '</div>' +
       '<div class="row" style="margin-top:10px"><button class="btn grow" data-a="calc">Doel berekenen</button><button class="btn alt grow" data-a="targets">Doelen aanpassen</button></div></div>' +
+      '<div class="card"><h2>Producten controleren</h2><div class="muted">' + (suspects().length ? suspects().length + ' product(en) met onwaarschijnlijke waarden gevonden.' : 'Zoekt naar waarden die niet kunnen kloppen, zoals 10x te veel magnesium.') + '</div><button class="btn alt full" style="margin-top:10px" data-a="chk">Controleren</button></div>' +
       '<div class="card"><h2>Weekmenu</h2><div class="muted">' + (S.plan && Object.keys(S.plan.days).length ? esc(S.plan.titel) + ' staat erin. Het menu zie je op Vandaag.' : 'Plak het weekmenu van Claude (zelfde JSON als in Smakelijk). Per dag kun je dan met één tik loggen wat je eet.') + '</div><button class="btn full" style="margin-top:10px" data-a="plan">Weekmenu plakken</button></div>' +
       '<div class="card"><h2>Terugkerende items</h2>' + (S.rep.length ? S.rep.map(function (r) { return '<div class="row sp" style="padding:8px 0;border-top:1px solid var(--line)"><span>🔁 ' + esc(r.name) + '<small class="muted" style="display:block">' + (r.wd.length === 7 ? 'elke dag' : WD.filter(function (w) { return r.wd.indexOf(w[0]) >= 0; }).map(function (w) { return w[1]; }).join(' ')) + ' · ' + esc((MEALS.filter(function (m) { return m[0] === r.meal; })[0] || ['', ''])[1].toLowerCase()) + '</small></span><button class="btn alt sm" data-a="repdel" data-v="' + r.id + '">Stop</button></div>'; }).join('') : '<div class="muted">Open een product in je dagboek en kies Herhalen, bijvoorbeeld je supplementen of koffie met melk. Daarna staat het er elke gekozen dag vanzelf in.</div>') + '</div>' +
       '<div class="card"><h2>Training telt mee</h2><div class="muted">Hoeveel van je verbrande calorieën mag je extra eten? Schattingen zijn vaak te hoog, dus de helft is een veilige keuze bij afvallen.</div><div class="chips">' + [[0, 'Niet'], [0.5, 'Voor de helft'], [1, 'Volledig']].map(function (o) { return '<button class="chip' + (S.goals.burn === o[0] ? ' on' : '') + '" data-a="burn" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div></div>' +
@@ -1100,6 +1168,7 @@
     var ex = S.foods.filter(function (x) { return f.code && x.code === f.code; })[0];
     if (ex) f = ex; else { S.foods.push(f); save(); }
     stopScan(); amountSheet(f);
+    if (!f.supp && suspect(f.p).length) toast('Let op: ' + suspect(f.p).map(function (k) { return NBY[k].n; }).join(', ') + ' lijkt onwaarschijnlijk hoog. Controleer via Meer > Producten controleren.');
   }
   function offSearch(q) {
     $('results').innerHTML = '<div class="muted">Zoeken…</div>';
@@ -1218,14 +1287,14 @@
   function csv() {
     var EXN = [['alc', 'alcohol (g)'], ['epadha', 'EPA+DHA (g)'], ['ala', 'ALA (g)']];
     var rows = [['datum', 'maaltijd', 'product', 'bron', 'gram'].concat(NUT.map(function (n) { return n.n + ' (' + n.u + ')'; })).concat(EXN.map(function (x) { return x[1]; }))];
-    var val = function (e, k) { return e.p[k] == null ? '' : r(e.p[k] * e.g / 100, 2); };
+    var val = function (e, k) { if (k === 'alc') { var al = alcOf(e); return al > 0 ? r(al, 1) : (e.p.alc != null ? 0 : ''); } return e.p[k] == null ? '' : r(e.p[k] * e.g / 100, 2); };
     Object.keys(S.log).sort().forEach(function (d) { S.log[d].e.forEach(function (e) { rows.push([d, e.meal, e.name, e.src || '', e.g].concat(NUT.map(function (x) { return val(e, x.k); })).concat(EXN.map(function (x) { return val(e, x[0]); }))); }); });
     rows.push([]);
     rows.push(['datum', 'gewicht_kg', 'nuchter', 'taille_smalst_cm', 'buik_navel_cm', 'cyclusdag', 'menstruatie', 'stappen', 'stappen_bron', 'rusthartslag', 'hrv_ms', 'slaap_u', 'slaap_score_1_5', 'stemming', 'klachten', 'ontlasting_types', 'spijsvertering_klachten', 'water_ml', 'training_soort', 'training_min', 'training_hartslag', 'training_zone', 'verbrand_kcal', 'kcal', 'eiwit_g', 'koolh_g', 'vet_g', 'vezels_g', 'alcohol_g']);
     var set = {}; [S.log, S.weights, S.waist, S.navel].forEach(function (o) { Object.keys(o).forEach(function (d) { set[d] = 1; }); });
     Object.keys(set).sort().forEach(function (d) {
       var L = S.log[d] || { e: [] }, c = cycleOn(d), tr = L.tr || [], t = totals(d), has = L.e.length > 0;
-      var alc = L.e.reduce(function (m, e) { return m + (e.p.alc || 0) * e.g / 100; }, 0);
+      var alc = L.e.reduce(function (m, e) { return m + alcOf(e); }, 0);
       rows.push([d, S.weights[d] || '', S.weights[d] ? (S.wfast[d] || '') : '', S.waist[d] || '', S.navel[d] || '', c.nr, c.m, L.steps || '', L.steps ? (L.stepsrc || 'handmatig') : '', L.rhr || '', L.hrv || '', L.sleep || '', L.sq || '', L.mood || '', (L.sym || []).join(', '), (L.bm || []).map(function (x) { return x.t; }).join(' '), (L.dg || []).join(', '), L.w || '',
         tr.map(function (x) { return x.type; }).join(' | '), tr.map(function (x) { return x.min; }).join(' | '), tr.map(function (x) { return x.hr || ''; }).join(' | '), tr.map(function (x) { return x.zone || ''; }).join(' | '), tr.reduce(function (m, x) { return m + (x.kcal || 0); }, 0) || '',
         has ? r(t.kcal, 0) : '', has ? r(t.prot, 1) : '', has ? r(t.carb, 1) : '', has ? r(t.fat, 1) : '', has ? r(t.fiber, 1) : '', has ? r(alc, 1) : '']);
@@ -1341,6 +1410,10 @@
         if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Plakken kan hier niet: plak zelf in het vak'); break; }
         navigator.clipboard.readText().then(function (t) { if (!t) { toast('Het klembord is leeg'); return; } $('pj').value = t; planGo(t); }, function () { toast('Plakken niet toegestaan: plak zelf in het vak'); }); break;
       case 'plclear': if (confirm('Het weekmenu wissen? Gelogde producten blijven staan.')) { S.plan = null; save(); closeSheet(); } break;
+      case 'chk': checkSheet(); break;
+      case 'chkpick': chkQ = b.dataset.n; checkSheet(b.dataset.n); break;
+      case 'chkunk': var cn = fixMicros(b.dataset.n, null); toast('Onbekend gemaakt op ' + cn + ' plaatsen'); checkSheet(); break;
+      case 'chkuse': var cf = chkRes[+b.dataset.i]; if (cf) { var cn2 = fixMicros(b.dataset.n, cf.p); toast('Vervangen op ' + cn2 + ' plaatsen'); checkSheet(); } break;
       case 'amtrep': repSheet(); break;
       case 'repday': var wv = +b.dataset.v, wi = repWd.indexOf(wv); if (wi >= 0) repWd.splice(wi, 1); else repWd.push(wv); b.classList.toggle('on'); break;
       case 'repsave':
